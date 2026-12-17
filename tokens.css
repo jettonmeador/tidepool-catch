@@ -1,0 +1,152 @@
+/* =====================================================================
+   Tideline Learning Studio · Design tokens
+   Direction: Calm and editorial
+   ---------------------------------------------------------------------
+   The single source of truth for color, type, spacing, radius, shadow
+   and motion. Every Tideline project links this file and uses these
+   variables instead of raw values. See index.html for the living guide
+   and CLAUDE.md for the standing rules.
+
+   Fonts (load in the <head> of every page):
+   <link rel="preconnect" href="https://fonts.googleapis.com">
+   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,400&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+   ===================================================================== */
+
+:root {
+  /* ---------- Color: brand ---------- */
+  --tl-color-teal: #0F766E;          /* Deep teal. Primary actions, links, labels */
+  --tl-color-gold: #FBBF24;          /* Warm gold. Accents only, never text on light */
+
+  /* ---------- Color: neutrals ---------- */
+  --tl-color-paper: #FAF8F3;         /* Page background */
+  --tl-color-surface: #FFFFFF;       /* Cards, inputs, panels */
+  --tl-color-ink: #1F2421;           /* Headings and body text */
+  --tl-color-ink-muted: #4F5753;     /* Secondary text, hints, metadata */
+  --tl-color-rule: #DDD7CB;          /* Hairlines and dividers (decorative) */
+  --tl-color-line-strong: #767D79;   /* Borders that identify a control (3:1+) */
+
+  /* ---------- Color: tints (backgrounds only) ---------- */
+  --tl-color-teal-tint: #E8F2F0;     /* Note callouts, selected rows */
+  --tl-color-gold-tint: #FDF4DA;     /* Tip callouts, highlights */
+
+  /* ---------- Color: feedback ---------- */
+  --tl-color-error: #B3261E;         /* Error text and borders */
+  --tl-color-error-tint: #FCEFED;    /* Error and caution backgrounds */
+  --tl-color-success: var(--tl-color-teal);
+
+  /* ---------- Color: roles (use these in components) ---------- */
+  --tl-bg: var(--tl-color-paper);
+  --tl-bg-raised: var(--tl-color-surface);
+  --tl-text: var(--tl-color-ink);
+  --tl-text-muted: var(--tl-color-ink-muted);
+  --tl-text-on-brand: #FFFFFF;       /* Text on teal or ink fills */
+  --tl-text-on-gold: var(--tl-color-ink);
+  --tl-link: var(--tl-color-teal);
+  --tl-link-hover: var(--tl-color-ink);
+  --tl-action: var(--tl-color-teal);
+  --tl-action-hover: var(--tl-color-ink);
+  --tl-accent: var(--tl-color-gold);
+  --tl-border: var(--tl-color-rule);
+  --tl-border-control: var(--tl-color-line-strong);
+  --tl-focus: var(--tl-color-ink);
+
+  /* ---------- Color: charts (roles for data visualization) ---------- */
+  --tl-chart-primary: var(--tl-color-teal);          /* The main series, such as a world average */
+  --tl-chart-highlight: var(--tl-color-ink);         /* The one series the story is about */
+  --tl-chart-marker: var(--tl-color-gold);           /* Marker on the highlighted series. Always give it an ink outline */
+  --tl-chart-other: var(--tl-color-line-strong);     /* Comparison series lines and dots. Not for text */
+  --tl-chart-label-other: var(--tl-color-ink-muted); /* Text labels for comparison series */
+  --tl-chart-grid: var(--tl-color-rule);             /* Gridlines and leader lines */
+  --tl-chart-axis: var(--tl-color-ink-muted);        /* Axis text and the baseline */
+
+  /* ---------- Type: families ---------- */
+  --tl-font-heading: 'Fraunces', Georgia, 'Times New Roman', serif;
+  --tl-font-body: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --tl-font-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+
+  /* ---------- Type: scale (1.25 ratio around a 17px body) ---------- */
+  --tl-text-xs: 0.75rem;     /* 12px  Fine print, legal */
+  --tl-text-sm: 0.875rem;    /* 14px  Labels, metadata, captions */
+  --tl-text-base: 1.0625rem; /* 17px  Body copy */
+  --tl-text-reading: 1.125rem; /* 18px  Body copy for young readers (grades 3-8). The minimum for children's lessons */
+  --tl-text-md: 1.25rem;     /* 20px  Lead paragraph, quiz question */
+  --tl-text-lg: 1.5rem;      /* 24px  H4, card title */
+  --tl-text-xl: 2rem;        /* 32px  H3 */
+  --tl-text-2xl: 2.5rem;     /* 40px  H2 */
+  --tl-text-3xl: 3.5rem;     /* 56px  H1, display */
+
+  /* ---------- Type: weights ---------- */
+  --tl-weight-regular: 400;
+  --tl-weight-medium: 500;
+  --tl-weight-semibold: 600;
+
+  /* ---------- Type: line height ---------- */
+  --tl-leading-tight: 1.1;   /* Display headings */
+  --tl-leading-snug: 1.3;    /* Small headings */
+  --tl-leading-normal: 1.65; /* Body copy */
+
+  /* ---------- Type: letter spacing ---------- */
+  --tl-tracking-tight: -0.01em; /* Large serif headings */
+  --tl-tracking-normal: 0;
+  --tl-tracking-label: 0.12em;  /* Uppercase labels */
+
+  --tl-measure: 34em;           /* Comfortable line length for reading */
+
+  /* ---------- Spacing (4px base) ---------- */
+  --tl-space-0: 0;
+  --tl-space-1: 0.25rem;  /* 4px */
+  --tl-space-2: 0.5rem;   /* 8px */
+  --tl-space-3: 0.75rem;  /* 12px */
+  --tl-space-4: 1rem;     /* 16px */
+  --tl-space-5: 1.5rem;   /* 24px */
+  --tl-space-6: 2rem;     /* 32px */
+  --tl-space-7: 3rem;     /* 48px */
+  --tl-space-8: 4rem;     /* 64px */
+  --tl-space-9: 6rem;     /* 96px */
+  --tl-space-10: 8rem;    /* 128px */
+
+  /* ---------- Radius ---------- */
+  --tl-radius-none: 0;
+  --tl-radius-sm: 2px;    /* Buttons, inputs, cards: the house style */
+  --tl-radius-md: 4px;    /* Tags, small chips */
+  --tl-radius-lg: 8px;    /* Large media and image frames */
+  --tl-radius-round: 999px; /* Avatars, the logo mark */
+
+  /* ---------- Borders ---------- */
+  --tl-border-hairline: 1px;
+  --tl-border-thick: 2px;
+  --tl-border-accent: 4px; /* Gold top rule on cards, accent bars */
+
+  /* ---------- Shadow ----------
+     The calm direction is flat. Cards and buttons use borders, not
+     shadows. Shadows are reserved for things that float above the page. */
+  --tl-shadow-none: none;
+  --tl-shadow-sm: 0 1px 2px rgba(31, 36, 33, 0.08);                                  /* Sticky headers once scrolled */
+  --tl-shadow-md: 0 4px 16px rgba(31, 36, 33, 0.10), 0 1px 3px rgba(31, 36, 33, 0.06); /* Menus, popovers, toasts */
+  --tl-shadow-lg: 0 12px 40px rgba(31, 36, 33, 0.14);                                 /* Dialogs only */
+
+  /* ---------- Focus ---------- */
+  --tl-focus-width: 2px;
+  --tl-focus-offset: 3px;
+
+  /* ---------- Motion ---------- */
+  --tl-duration-fast: 120ms;
+  --tl-duration-base: 200ms;
+  --tl-duration-fade: 400ms;  /* Gentle opacity fades. Kept under reduced motion: a fade is the calm alternative to movement */
+  --tl-duration-scene: 1300ms; /* Illustration moves (camera pans, drifting shapes) and chart lines drawing themselves. Off under reduced motion */
+  --tl-ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* ---------- Layout ---------- */
+  --tl-width-content: 72rem; /* 1152px max page width */
+  --tl-width-text: 42rem;    /* Long-form reading column */
+  --tl-story-gap: 50vh;      /* Space between text cards in a scroll story: about half a screen */
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --tl-duration-fast: 0ms;
+    --tl-duration-base: 0ms;
+    --tl-duration-scene: 0ms;
+  }
+}
