@@ -186,3 +186,35 @@ test('every rule shown in the top bar is short enough for its fixed 2-line slot'
   assert.ok(longest.length <= 40, 'longest rule: ' + longest); // the browser test checks it fits 2 lines at every size
   rules.forEach(r => assert.ok(!r.includes('!')));
 });
+
+test('every intro example follows its rule', () => {
+  const parse = x => { const [n, d] = x.split('/').map(Number); return F(n, d); };
+  for (const t of T.EQ_TARGETS) {
+    const m = T.example('equivalent', t).match(/^For example, (\d+\/\d+) is equal to (\d+\/\d+)\.$/);
+    assert.ok(m, 'equivalent example for ' + str(t));
+    const f = parse(m[1]);
+    assert.ok(eq(f, t) && f.d !== t.d && f.n < f.d, str(f) + ' = ' + str(t));
+    assert.equal(m[2], str(t));
+  }
+  for (const t of T.CMP_TARGETS) {
+    const m = T.example('compare', t).match(/^For example, (\d+\/\d+) is greater than (\d+\/\d+)\.$/);
+    assert.ok(m, 'compare example for ' + str(t));
+    const f = parse(m[1]);
+    assert.ok(gt(f, t) && f.n < f.d && T.DENOMS.includes(f.d), str(f) + ' > ' + str(t));
+  }
+  for (const d of T.ADD_DENOMS) for (let n = 2; n < d; n++) {
+    const t = F(n, d);
+    const m = T.example('add', t).match(/^For example, (\d+\/\d+) \+ (\d+\/\d+) = (\d+\/\d+)\.$/);
+    assert.ok(m, 'add example for ' + str(t));
+    const a = parse(m[1]), b = parse(m[2]);
+    assert.ok(a.d === d && b.d === d && a.n > 0 && b.n > 0 && sumIs(a, b, t), str(a) + ' + ' + str(b) + ' = ' + str(t));
+    assert.equal(m[3], str(t));
+  }
+});
+
+test('level card examples are true', () => {
+  const pairs = T.LEVELS.map(l => l.blurb);
+  assert.match(pairs[0], /like 2\/4 for 1\/2/); assert.ok(eq(F(2, 4), F(1, 2)));
+  assert.match(pairs[1], /like 3\/4 for 1\/2/); assert.ok(gt(F(3, 4), F(1, 2)));
+  assert.match(pairs[2], /like 1\/4 and 2\/4 for 3\/4/); assert.ok(sumIs(F(1, 4), F(2, 4), F(3, 4)));
+});

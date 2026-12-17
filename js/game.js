@@ -8,6 +8,7 @@
 
   const LOGICAL_H = 360;
   const MIN_W = 400, MAX_W = 640;
+  const NARROW_W = 440;     // play areas this narrow or narrower are phones held upright
   const SPR = 2;            // logical units per sprite pixel
   const FEET_Y = 340;       // where the crab stands
   const WATER_Y = 122;      // shells appear just under the surface
@@ -22,6 +23,7 @@
   const HOLD_DELAY = 0.14;  // seconds before a held key switches from a step to smooth walking
   const BASKET_X = 37;      // sprite columns from here right are the basket
   const WARMUP_CATCHES = 3, WARMUP_SECONDS = 14;
+  const TEXT_Y = FEET_Y - 34 * SPR - 22; // catch and miss words float just over the crab's head
 
   /* ---------- Assets ---------- */
   const SPRITE_NAMES = ['crab-walk-1', 'crab-walk-2', 'crab-walk-3', 'crab-jump', 'shell-conch', 'shell-scallop', 'shell-snail', 'shell-spire',
@@ -113,8 +115,19 @@
     // Shells from the old target wash away so nothing on screen follows an old rule.
     for (const s of this.shells) if (s.state === 'fall') { s.state = 'wash'; s.t = 0; this.addWave(s.x, s.y + 20); }
     this.spawnTimer = Math.min(this.spawnTimer, 0.4);
-    if (!first) Snd.sfx.target();
+    if (!first) { Snd.sfx.target(); this.announceTarget(); }
     this.emitHud(true);
+  };
+  /* A short banner when the target or rule changes, so nobody keeps catching for the old one.
+     Adding rounds skip it on level 3: the sum flashes up at every pair instead. */
+  Game.prototype.announceTarget = function () {
+    const t = TF.str(this.target), id = this.modeId();
+    let text;
+    if (this.level.modes.length > 1) text = id === 'equivalent' ? 'EQUAL TO ' + t : id === 'compare' ? 'GREATER THAN ' + t : 'ADD 2 TO ' + t;
+    else if (id !== 'add') text = 'NEW TARGET ' + t;
+    if (!text) return;
+    this.effects = this.effects.filter(e => e.type !== 'banner');
+    this.effects.push({ type: 'banner', text, t: 0, life: 1.8 });
   };
   Game.prototype.ruleText = function () { return this.mode().rule(this.target, { held: this.held }); };
 
@@ -131,6 +144,13 @@
   /* The first seconds of a round: shells come more often and more of them match,
      but they fall no faster, so the start is lively without being harder. */
   Game.prototype.warmingUp = function () { return this.caught < WARMUP_CATCHES && this.time < WARMUP_SECONDS; };
+
+  /* How many shells can be in view at once. A phone held upright has the narrowest
+     play area (W is at its minimum), so it gets fewer: 4 on level 1, 5 on the rest. */
+  Game.prototype.maxShells = function () {
+    if (this.W > NARROW_W) return 6;
+    return this.level.id === 1 ? 4 : 5;
+  };
 
   /* Speed ramps gently with progress. Practice is slower and ramps half as fast. */
   Game.prototype.speed = function () {
@@ -211,8 +231,8 @@
 
     // Spawning
     this.spawnTimer -= dt;
-    const falling = this.shells.filter(s => s.state === 'fall').length;
-    if (this.spawnTimer <= 0 && falling < 6) {
+    // Every shell still in view counts, sinking ones too, so a narrow phone never feels crowded.
+    if (this.spawnTimer <= 0 && this.shells.length < this.maxShells()) {
       if (!this.spawnShell()) this.spawnTimer = 0.15; // no room for its tag yet
       else {
         const base = this.warmingUp() ? (this.practice ? 1.25 : 0.9) : (this.practice ? 2.1 : 1.45);
@@ -362,12 +382,11 @@
       Snd.sfx.catch(this.combo);
       this.addSparkle(this.basketX(), FEET_Y - 34);
       this.addSparkle(s.x, s.y - 6);
-      this.addText('+' + pts, this.crab.x, FEET_Y - 96, 'ink'); // above the crab, clear of other tags
+      // One label just over the crab's head, so it never sits on a falling tag for long.
       const mult = this.multiplier();
-      if (this.combo % 3 === 0 && mult > 1) {
-        if (mult === 3 || mult === 5) this.addBurst(mult);
-        else this.addText('COMBO x' + mult, this.crab.x, FEET_Y - 120, 'teal');
-      }
+      const comboUp = this.combo % 3 === 0 && mult > 1;
+      if (comboUp && (mult === 3 || mult === 5)) this.addBurst(mult);
+      this.addText('+' + pts + (comboUp && mult !== 3 && mult !== 5 ? '  COMBO x' + mult : ''), this.crab.x, this.textY(), comboUp ? 'teal' : 'ink');
       let changeTarget = false;
       if (modeId === 'add') {
         if (!this.held) { this.held = s.f; }
@@ -390,7 +409,7 @@
       this.lives--;
       this.crab.hurt = 0.45; // the basket shakes (not under reduced motion)
       Snd.sfx.wrong();
-      this.addText('NOT QUITE', this.crab.x, FEET_Y - 96, 'error');
+      this.addText('NOT QUITE', this.crab.x, this.textY(), 'error');
       if (!this.reduced) this.flash = 0.1;
       if (this.cb.miss) this.cb.miss(miss, TF.shortWhy(miss));
       this.emitHud();
@@ -475,9 +494,12 @@
     Snd.sfx.combo(mult);
     const cx = this.crab.x, cy = FEET_Y - 40;
     if (!this.reduced) for (let i = 0; i < 8; i++) this.effects.push({ type: 'ray', x: cx, y: cy, a: i / 8 * Math.PI * 2, t: 0, life: 0.6 });
+    this.effects = this.effects.filter(e => e.type !== 'banner'); // one banner at a time
     this.effects.push({ type: 'banner', text: 'COMBO x' + mult, t: 0, life: 1.3 });
     if (this.cb.announce) this.cb.announce('Combo times ' + mult + '.');
   };
+  /* Words over the crab sit above the HAVE/NEED label in adding rounds. */
+  Game.prototype.textY = function () { return this.modeId() === 'add' ? TEXT_Y - 24 : TEXT_Y; };
   Game.prototype.basketX = function () { return this.crab.x + this.crab.facing * 30; };
 
   /* ---------- Drawing ---------- */
@@ -495,6 +517,8 @@
     // Gull behind the shells when far, in front when carrying
     if (this.level.gull && this.gull.state !== 'away' && !this.gull.prey) this.drawGull();
 
+    // Floating words go under the shells: a fraction tag must never be hidden, and the score is in the top bar too.
+    for (const e of this.effects) if (e.type === 'text') this.drawEffect(e);
     for (const s of this.shells) this.drawShell(s);
     if (this.starfish) this.drawSprite('starfish', this.starfish.x, this.starfish.y, 1, this.reduced ? 0 : Math.sin(this.starfish.t * 2) * 0.15);
 
@@ -507,7 +531,7 @@
       this.drawLabel(label, this.crab.x, FEET_Y - 34 * SPR - 18);
     }
 
-    for (const e of this.effects) this.drawEffect(e);
+    for (const e of this.effects) if (e.type !== 'text') this.drawEffect(e);
 
     if (this.flash > 0 && !this.reduced) {
       ctx.globalAlpha = 0.18 * (this.flash / 0.12);
@@ -675,7 +699,8 @@
       return;
     }
     if (e.type === 'banner') {
-      const px = Math.max(2, Math.round(this.fs * k * 1.6));
+      // As big as fits: never wider than 90% of the play area.
+      const px = Math.max(2, Math.min(Math.round(this.fs * k * 1.6), Math.floor(this.canvas.width * 0.9 / (Font.width(e.text, 1) + 8))));
       const w = Font.width(e.text, px), h = 7 * px;
       const x = Math.round((this.W * k - w) / 2), y = Math.round(WATER_Y * k + 10 * k);
       ctx.globalAlpha = p > 0.75 ? 1 - (p - 0.75) / 0.25 : 1;
@@ -690,7 +715,7 @@
       const frame = this.reduced ? 'sparkle-1' : ['sparkle-1', 'sparkle-2', 'sparkle-3'][Math.min(2, Math.floor(p * 3))];
       this.drawSprite(frame, e.x, e.y, 1, 0, this.reduced ? 1 - p : 1);
     } else if (e.type === 'text') {
-      const rise = this.reduced ? 0 : p * 22;
+      const rise = this.reduced ? 0 : p * 12;
       const px = Math.max(1, Math.round(this.fs * this.k * 0.75));
       const w = Font.width(e.text, px);
       let x = Math.round(e.x * this.k - w / 2);
@@ -698,7 +723,9 @@
       const y = Math.round((e.y - rise) * this.k);
       this.ctx.globalAlpha = p > 0.7 ? 1 - (p - 0.7) / 0.3 : 1;
       const color = e.color === 'error' ? this.colors.error : e.color === 'teal' ? this.colors.teal : this.colors.ink;
-      // Paper box behind the words so they read over any part of the art.
+      // A framed paper box behind the words, like the other labels, so they read over any part of the art.
+      this.ctx.fillStyle = this.colors.ink;
+      this.ctx.fillRect(x - 3 * px, y - 3 * px, w + 6 * px, 13 * px);
       this.ctx.fillStyle = this.colors.paper;
       this.ctx.fillRect(x - 2 * px, y - 2 * px, w + 4 * px, 11 * px);
       Font.draw(this.ctx, e.text, x, y, px, color);

@@ -59,6 +59,8 @@ Use the prompt in the Illustration style section of `index.html` for every gener
 | `tokens.css`, `components.css` | Copied from the brand kit. Don't edit here. |
 | `game.css` | Page styles for the game. Tokens only. |
 | `teacher.html` | Teacher guide: levels, standards, station rotation, reading the review. Linked from the footer and nav. |
+| `TEST-PLAN.md` | What the checks cover and the hands-on pass for Chromebook, phone and keyboard only. |
+| `assets/share.png`, `scripts/share-image.html` | The 1200x630 share image and its source. |
 | `js/fractions.js` | Every fraction rule, target, shell generator and review sentence. No DOM. |
 | `js/game.js` | The canvas engine: crab, shells, seagull, starfish, effects, scoring. |
 | `js/ui.js` | Screens, HUD, settings, pause, review pictures, name entry, high scores. |
@@ -86,5 +88,8 @@ Save finished work to `main` unless told otherwise.
 - **Tags.** Every fraction tag is the same fixed, upright size whatever the shell, with glyphs at least 20 CSS px. `tests/e2e.cjs` checks size, shape and overlaps.
 - **HUD.** Each top bar part has a fixed width and height so nothing moves during play. The combo reads `x1` to `x5`.
 - **Juice stays calm.** Happy crab and sparkles on a catch, a basket shake on a wrong catch, a burst at x3 and x5, an intro card and a score count-up. Reduced motion drops the shake, rays and count-up animation but keeps the words.
+- **Crowding.** `maxShells()` caps shells in view: 6 normally, 5 on an upright phone (play area 440 wide or less), 4 on level 1 there.
+- **Changes are announced.** A new target or rule shows a canvas banner (not on level 3, where each pair shows its sum). The intro card gives a worked example from `TF.example()` and waits 6 seconds.
+- **Every page** has `noindex`, Open Graph tags pointing at `assets/share.png`, and the footer with the studio name and the teacher guide link. `tests/e2e.cjs` checks all 3.
 - **Privacy.** Scores (3 letters each) and settings live in `localStorage` on the device. Nothing is sent anywhere.
 - **Before you finish:** `npm test`, `npm run e2e`, `npm run check`, then look at the screenshots `npm run e2e -- --shots shots/` saves.

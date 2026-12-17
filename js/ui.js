@@ -186,7 +186,9 @@
     $('#intro-kicker').textContent = 'Level ' + level.id + ' · ' + level.short;
     $('#intro-title').textContent = level.name;
     $('#intro-rule').textContent = game.ruleText() + '.';
-    $('#intro-goal').textContent = 'Catch ' + level.goal + ' shells to finish the round.' + (level.gull ? ' Watch out for the seagull.' : '');
+    $('#intro-example').textContent = TF.example(game.modeId(), game.target);
+    $('#intro-goal').textContent = level.id === 3 ? 'Make ' + level.goal / 2 + ' pairs (' + level.goal + ' shells) to finish the round.'
+      : 'Catch ' + level.goal + ' shells to finish the round.' + (level.gull ? ' The rule changes as you go, and a seagull steals shells.' : '');
     intro.hidden = false;
     intro.classList.remove('is-leaving');
     Snd.sfx.intro();
@@ -195,7 +197,7 @@
     clearTimeout(introTimer);
     introTimer = setTimeout(beginPlay, INTRO_MS);
   }
-  const INTRO_MS = 2600;
+  const INTRO_MS = 6000; // long enough for a grade 4 reader; Start now skips it
   function introShowing() { return !intro.hidden; }
   function beginPlay() {
     clearTimeout(introTimer);
@@ -289,6 +291,8 @@
   /* ---------- Keyboard ---------- */
   const LEFT = new Set(['ArrowLeft', 'a', 'A']), RIGHT = new Set(['ArrowRight', 'd', 'D']);
   document.addEventListener('keydown', e => {
+    // P works both ways: it pauses, and in the pause dialog it resumes.
+    if (dialog.open && (e.key === 'p' || e.key === 'P') && !e.repeat) { e.preventDefault(); dialog.close('resume'); return; }
     if (current !== 'game' || !game || dialog.open) return;
     if (introShowing()) {
       if (LEFT.has(e.key) || RIGHT.has(e.key)) beginPlay(); // an arrow key starts at once and takes the step
@@ -395,14 +399,17 @@
   function bar(f, label, opts) {
     const o = opts || {};
     const W = 300, H = 28, x0 = 0;
-    const cell = W / f.d;
+    // A sum past 1 whole is drawn on 2 wholes side by side, at the same scale as its target.
+    const wholes = o.wholes || 1;
+    const cell = W / (f.d * wholes);
     let cells = '';
-    for (let i = 0; i < f.d; i++) {
+    for (let i = 0; i < f.d * wholes; i++) {
       let cls = 'tp-bar__empty';
       if (o.split != null) cls = i < o.split ? 'tp-bar__fill' : (i < f.n ? 'tp-bar__fill2' : 'tp-bar__empty');
       else if (i < f.n) cls = 'tp-bar__fill';
       cells += '<rect class="' + cls + '" x="' + (x0 + i * cell).toFixed(2) + '" y="0" width="' + cell.toFixed(2) + '" height="' + H + '"/>';
     }
+    if (wholes > 1) cells += '<rect class="tp-bar__whole" x="' + (W / 2 - 1).toFixed(2) + '" y="-1" width="2" height="' + (H + 2) + '"/>';
     return '<div class="tp-bar"><span class="tp-bar__label">' + label + '</span>' +
       '<svg class="tp-bar__svg" viewBox="-1 -1 ' + (W + 2) + ' ' + (H + 2) + '" preserveAspectRatio="none" aria-hidden="true" focusable="false">' + cells + '</svg></div>';
   }
@@ -413,8 +420,9 @@
       if (m.held && m.reason === 'sumWrong') {
         const sum = TF.F(m.held.n + s.n, t.d);
         const over = sum.n > sum.d;
-        rows += bar(t, 'Target ' + fracHTML(t));
-        rows += bar(over ? TF.F(sum.n, sum.n) : sum, 'You made ' + fracHTML(m.held) + ' + ' + fracHTML(s) + ' = ' + fracHTML(sum), { split: m.held.n });
+        const wholes = over ? 2 : 1;
+        rows += bar(t, 'Target ' + fracHTML(t), { wholes });
+        rows += bar(sum, 'You made ' + fracHTML(m.held) + ' + ' + fracHTML(s) + ' = ' + fracHTML(sum), { split: m.held.n, wholes });
         caption = 'Add up to the target, with ' + TF.str(m.held) + ' in the basket';
       } else {
         rows += bar(t, 'Target ' + fracHTML(t));
@@ -433,6 +441,8 @@
   $('#btn-next').addEventListener('click', () => { Snd.sfx.click(); startGame(Math.min(4, lastLevel + 1)); });
 
   /* ---------- Name entry ---------- */
+  // Scores show on a shared class device, so a few rude 3-letter words are turned away.
+  const BLOCKED_NAMES = ['ASS', 'CUM', 'DIK', 'DIC', 'FAG', 'FUC', 'FUK', 'FCK', 'FKU', 'KKK', 'NIG', 'NGR', 'SEX', 'TIT', 'WTF', 'XXX', 'JIZ', 'KYS', 'HOE', 'PNS', 'VAG', 'COK', 'KOK', 'SUK', 'NAZ'];
   const nameInput = $('#name-input');
   nameInput.addEventListener('input', () => {
     const clean = nameInput.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
@@ -441,7 +451,9 @@
   $('#name-form').addEventListener('submit', e => {
     e.preventDefault();
     const name = nameInput.value.toUpperCase();
-    if (!/^[A-Z]{3}$/.test(name)) {
+    const blocked = BLOCKED_NAMES.includes(name);
+    if (!/^[A-Z]{3}$/.test(name) || blocked) {
+      $('#name-error').textContent = blocked ? 'Those letters can\u2019t go on the board. Try different ones.' : 'Enter 3 letters, like ABC.';
       $('#name-error').hidden = false;
       $('#name-field').classList.add('tl-field--error');
       nameInput.setAttribute('aria-invalid', 'true');
@@ -510,7 +522,8 @@
           { mode: 'equivalent', shell: F(3, 8), target: F(1, 2), held: null, reason: 'notEqual' },
           { mode: 'compare', shell: F(3, 8), target: F(3, 5), held: null, reason: 'less' },
           { mode: 'add', shell: F(4, 8), target: F(5, 8), held: F(2, 8), reason: 'sumWrong' },
-          { mode: 'add', shell: F(3, 4), target: F(5, 8), held: F(2, 8), reason: 'diffDenom' });
+          { mode: 'add', shell: F(3, 4), target: F(5, 8), held: F(2, 8), reason: 'diffDenom' },
+          { mode: 'add', shell: F(5, 8), target: F(7, 8), held: F(6, 8), reason: 'sumWrong' });
         game.score += 4321; game.caught = won ? game.level.goal : game.caught;
         game.finish(!!won);
       }

@@ -81,6 +81,23 @@ async function botPlay(page, mode, maxSeconds) {
 }
 
 
+/* Every page: noindex, share tags with a real image, and the studio footer with a teacher link. */
+async function pageMeta(page, label) {
+  const m = await page.evaluate(async () => {
+    const meta = sel => { const e = document.querySelector(sel); return e ? e.getAttribute('content') : null; };
+    const img = meta('meta[property="og:image"]');
+    const local = img && new URL(img).pathname.split('/').pop();
+    const ok = local ? await new Promise(r => { const i = new Image(); i.onload = () => r([i.naturalWidth, i.naturalHeight]); i.onerror = () => r(null); i.src = 'assets/' + local; }) : null;
+    const f = document.querySelector('footer');
+    return { robots: meta('meta[name="robots"]'), title: meta('meta[property="og:title"]'), desc: meta('meta[property="og:description"]'), img, size: ok,
+      footer: f && f.textContent.includes('Tideline Learning Studio'), teacherLink: !!(f && f.querySelector('a[href="teacher.html"]')) };
+  });
+  ok(/noindex/.test(m.robots || ''), `${label}: noindex is set`);
+  ok(m.title && m.desc && /^https:\/\/.*\/assets\/share\.png$/.test(m.img || ''), `${label}: Open Graph title, description and share image`);
+  ok(m.size && m.size[0] === 1200 && m.size[1] === 630, `${label}: the share image is 1200x630 (${m.size})`);
+  ok(m.footer && m.teacherLink, `${label}: the footer names Tideline Learning Studio and links to the teacher guide`);
+}
+
 /* (3) The top bar never moves: drive it through every rule, score, combo and life count. */
 async function hudStable(page, label) {
   await page.evaluate(() => document.fonts.ready);
@@ -178,7 +195,10 @@ async function axe(page, label) {
   await page.waitForTimeout(400);
   await shot(page, 'chromebook-intro');
   ok(await page.evaluate(() => !window.__tp.game.running), 'shells wait while the intro card shows');
-  await page.waitForTimeout(2600);
+  ok(/^For example, 2\/4 is equal to 1\/2\.$/.test(await page.textContent('#intro-example')), 'the intro card gives a worked example');
+  await page.waitForTimeout(3000);
+  ok(await page.isVisible('#intro'), 'the intro card stays up long enough to read (3 seconds in)');
+  await page.waitForTimeout(3200);
   ok(!(await page.isVisible('#intro')) && await page.evaluate(() => window.__tp.game.running), 'the intro card closes by itself and play starts');
 
   // (1) One tap of an arrow key is a clear step; holding walks smoothly.
@@ -249,6 +269,9 @@ async function axe(page, label) {
   await page.keyboard.press('Enter'); // Resume button has focus
   await page.waitForTimeout(150);
   ok(await page.evaluate(() => !window.__tp.game.paused), 'Enter on Resume resumes');
+  await page.keyboard.press('p'); await page.waitForTimeout(150);
+  await page.keyboard.press('p'); await page.waitForTimeout(150);
+  ok(await page.evaluate(() => !document.querySelector('#pause-dialog').open && !window.__tp.game.paused), 'P again resumes');
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
   await page.waitForTimeout(100);
   ok(await page.evaluate(() => window.__tp.game.paused && /lost focus/.test(document.querySelector('#pause-rule').textContent)), 'losing window focus pauses');
@@ -294,6 +317,10 @@ async function axe(page, label) {
   ok(await page.inputValue('#name-input') === 'AB', 'name field keeps letters only and uppercases them');
   await page.click('#name-form button[type=submit]');
   ok(await page.isVisible('#name-error') && /^Error: /.test(await page.textContent('#name-error').then(t => 'Error: ' + t)), 'a short name shows an error');
+  await page.fill('#name-input', 'KKK');
+  await page.click('#name-form button[type=submit]');
+  ok(await page.isVisible('#name-error') && /different/.test(await page.textContent('#name-error')) && await page.isVisible('#name-form'), 'rude letters are turned away with a kind error');
+  await page.fill('#name-input', 'AB');
   await page.type('#name-input', 'cz');
   ok(await page.inputValue('#name-input') === 'ABC', 'max 3 letters');
   await page.keyboard.press('Enter');
@@ -309,7 +336,10 @@ async function axe(page, label) {
   await page.evaluate(() => window.__tpDebug.start(3));
   await page.evaluate(() => window.__tpDebug.endRound(false));
   await page.waitForTimeout(1200);
-  ok(await page.$$eval('#miss-list li', l => l.length) === 4, 'review lists sample misses of all kinds');
+  ok(await page.$$eval('#miss-list li', l => l.length) === 5, 'review lists sample misses of all kinds');
+  const over = await page.$$eval('#miss-list li:last-child svg', svgs => svgs.map(v => [v.querySelectorAll('rect:not(.tp-bar__whole)').length, v.querySelectorAll('.tp-bar__whole').length, v.querySelectorAll('.tp-bar__fill, .tp-bar__fill2').length]));
+  ok(over.length === 2 && over.every(b => b[0] === 16 && b[1] === 1) && over[0][2] === 7 && over[1][2] === 11,
+    `a sum past 1 whole (6/8 + 5/8 = 11/8) is drawn on 2 wholes at the target's scale (${JSON.stringify(over)})`);
   await page.click('#name-skip');
   ok(!(await page.isVisible('#name-form')) && await page.evaluate(() => document.activeElement.id === 'misses-h'), 'Skip hides the name form and moves to the misses');
   await shot(page, 'chromebook-review-all-kinds');
@@ -419,17 +449,20 @@ async function axe(page, label) {
     };
     drop(true);
     const happy = g.crab.happy > 0 && g.effects.filter(e => e.type === 'sparkle').length >= 2;
-    const out = { happy, bursts: [] };
+    const out = { happy, bursts: [], targets: [] };
     for (let i = 2; i <= 12; i++) {
       drop(true);
       const fresh = e => e.t <= 1 / 60 + 1e-9;
-      const banner = g.effects.find(e => e.type === 'banner' && fresh(e));
+      const banner = g.effects.find(e => e.type === 'banner' && fresh(e) && e.text.startsWith('COMBO'));
+      const tb = g.effects.find(e => e.type === 'banner' && fresh(e) && e.text.startsWith('NEW TARGET'));
+      if (tb) out.targets.push({ text: tb.text, target: TF.str(g.target) });
       if (banner) out.bursts.push({ combo: g.combo, text: banner.text, rays: g.effects.filter(e => e.type === 'ray' && fresh(e)).length });
       for (let k = 0; k < 90; k++) { g.spawnTimer = 99; g.update(1 / 60); }
     }
     g.draw();
     return out;
   });
+  ok(juice.targets.length === 2 && juice.targets.every(t => t.text === 'NEW TARGET ' + t.target), `a new target shows a banner with the new target (${juice.targets.map(t => t.text).join(', ')})`);
   ok(juice.happy, 'a right catch makes the crab hop happily, with sparkles at the basket and the shell');
   ok(juice.bursts.length === 2 && juice.bursts[0].text === 'COMBO x3' && juice.bursts[1].text === 'COMBO x5' && juice.bursts.every(b => b.rays === 8),
     `combo bursts fire at x3 and x5 (${juice.bursts.map(b => b.text + ' at ' + b.combo + ' in a row').join(', ')})`);
@@ -487,6 +520,17 @@ async function axe(page, label) {
   await page.waitForTimeout(200);
   ok(await page.evaluate(() => window.__tp.game.running), '"Start now" starts at once');
   ok(await page.isVisible('#touchpad'), 'move buttons show on a touch screen');
+  // Milestone 3: level 1 on a phone held upright never has more than 4 shells in view.
+  const crowd = await page.evaluate(() => {
+    const g = window.__tp.game; let most = 0;
+    const saved = { x: g.crab.x, running: g.running }; g.running = false;
+    // The crab stays in a corner and the round never ends, so the shells pile up as much as they can.
+    for (let i = 0; i < 60 * 90; i++) { g.crab.x = 50; g.walkTo = null; g.lives = 3; g.caught = 0; g.update(1 / 60); most = Math.max(most, g.shells.length); }
+    const out = { most, W: g.W };
+    window.__tpDebug.start(1);
+    return out;
+  });
+  ok(crowd.most <= 4 && crowd.most >= 3, `level 1 on an upright phone shows at most 4 shells at once (${crowd.most}, play area ${crowd.W} wide)`);
   const box = await page.locator('#play').boundingBox();
   ok(box.width >= 370 && box.height >= 300, `play area fills the phone width (${Math.round(box.width)}x${Math.round(box.height)})`);
   // (1) A single quick tap walks the crab all the way to that spot.
@@ -563,8 +607,10 @@ async function axe(page, label) {
   /* ---------- 8. Teacher guide ---------- */
   console.log('Teacher guide');
   await page.evaluate(() => window.__tpDebug.show('title'));
+  await pageMeta(page, 'game page');
   await page.click('footer a[href="teacher.html"]');
   await page.waitForLoadState('load');
+  await pageMeta(page, 'teacher guide');
   ok(page.url().endsWith('teacher.html'), 'the footer links to the teacher guide');
   const tText = await page.textContent('main');
   ok(['4.NF.A.1', '4.NF.A.2', '4.NF.B.3a', '4.NF.B.3b', '5.NF.A.1'].every(c => tText.includes(c)), 'it lists the grade 4 and 5 standards');

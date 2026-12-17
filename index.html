@@ -5,6 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Tidepool Catch · Tideline Learning Studio</title>
   <meta name="description" content="An arcade review game for practicing fractions in grades 4 and 5.">
+  <meta name="robots" content="noindex, nofollow">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Tideline Learning Studio">
+  <meta property="og:title" content="Tidepool Catch: a fractions arcade game">
+  <meta property="og:description" content="An arcade review game for grades 4 and 5. Guide a hermit crab to catch the shells that match the fraction target.">
+  <meta property="og:url" content="https://jettonmeador.github.io/tidepool-catch/">
+  <meta property="og:image" content="https://jettonmeador.github.io/tidepool-catch/assets/share.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="A pixel-art hermit crab with a basket on the sand of a tide pool, beside the words Tidepool Catch.">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="icon" href="favicon.ico" sizes="any">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -59,8 +70,8 @@
           <span class="tl-label">How to play</span>
           <h2 id="how-h" class="tl-card__title">Catch the match, skip the rest</h2>
           <ul class="tp-list">
-            <li><strong>Move:</strong> arrow keys or A and D. On a touch screen, drag or tap where you want the crab to go.</li>
-            <li><strong>Catch:</strong> shells that match the target at the top. A wrong shell costs a bubble. You have 3.</li>
+            <li><strong>Move:</strong> tap an arrow key (or A and D) to take a step, or hold it to walk. You can also click, tap or drag on the play area, and the crab walks there.</li>
+            <li><strong>Catch:</strong> shells that match the target at the top. When the target changes, a banner shows the new one. A wrong shell costs a bubble. You have 3.</li>
             <li><strong>Let go:</strong> a matching shell that reaches the sand only ends your combo.</li>
             <li><strong>Starfish:</strong> catch one to get a bubble back, or 250 points if you have all 3.</li>
             <li><strong>Pause:</strong> Escape or P, or the Pause button.</li>
@@ -100,6 +111,7 @@
             <span class="tl-label" id="intro-kicker">Level 1</span>
             <h2 class="tl-card__title tp-intro__title" id="intro-title">Equal shells</h2>
             <p class="tp-intro__rule" id="intro-rule"></p>
+            <p class="tl-body tp-intro__example" id="intro-example"></p>
             <p class="tl-small" id="intro-goal"></p>
             <button class="tl-btn tl-btn--primary" type="button" id="intro-start">Start now</button>
           </div>
@@ -171,7 +183,13 @@
   <footer class="tp-footer">
     <div class="tp-footer__inner">
       <img src="assets/brand/logo-mark.svg" alt="" width="28" height="28">
-      <p class="tl-fine">Tidepool Catch · Build 7 · Tideline Learning Studio. Scores and settings stay on this device. <a href="teacher.html">Teacher guide</a></p>
+      <p class="tl-fine tp-footer__text"><span class="tp-footer__studio">Tideline Learning Studio</span> · Tidepool Catch, Build 7. Scores and settings stay on this device.</p>
+      <nav class="tp-footer__links" aria-label="Footer">
+        <ul>
+          <li><a href="index.html" aria-current="page">Play the game</a></li>
+          <li><a href="teacher.html">Teacher guide</a></li>
+        </ul>
+      </nav>
     </div>
   </footer>
 
@@ -206,7 +224,7 @@
     </fieldset>
     <fieldset class="tl-fieldset tp-toggles">
       <legend>Motion</legend>
-      <label class="tp-switch"><input type="checkbox" data-setting="reducedMotion"><span class="tp-switch__track" aria-hidden="true"></span><span>Reduce motion: no screen shake or flashing</span><span class="tp-switch__state" data-state-for="reducedMotion"></span></label>
+      <label class="tp-switch"><input type="checkbox" data-setting="reducedMotion"><span class="tp-switch__track" aria-hidden="true"></span><span>Reduce motion: no shaking, flashing or bursts</span><span class="tp-switch__state" data-state-for="reducedMotion"></span></label>
     </fieldset>
   </template>
 

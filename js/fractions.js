@@ -203,12 +203,31 @@
     { id: 1, name: 'Equal shells', short: 'Equivalent fractions', modes: ['equivalent'], goal: 15, perTarget: { equivalent: 5 }, gull: false,
       blurb: 'Catch shells equal to the target, like 2/4 for 1/2.' },
     { id: 2, name: 'Bigger catch', short: 'Compare fractions', modes: ['compare'], goal: 15, perTarget: { compare: 5 }, gull: false,
-      blurb: 'Catch shells greater than the target.' },
+      blurb: 'Catch shells greater than the target, like 3/4 for 1/2.' },
     { id: 3, name: 'Two make one', short: 'Add like denominators', modes: ['add'], goal: 16, perTarget: { add: 2 }, gull: false,
-      blurb: 'Catch 2 shells that add up to the target.' },
+      blurb: 'Catch 2 shells that add up to the target, like 1/4 and 2/4 for 3/4.' },
     { id: 4, name: 'Seagull showdown', short: 'Mixed boss round', modes: ['equivalent', 'compare', 'add'], goal: 20, perTarget: { equivalent: 4, compare: 4, add: 2 }, gull: true,
-      blurb: 'All 3 rules, and a seagull that steals shells.' }
+      blurb: 'All 3 rules take turns, and a seagull steals shells. Read the target each time.' }
   ];
+
+  /* ---------- Intro card: 1 worked example for the current target ---------- */
+  /** A short example that follows the rule, e.g. "For example, 2/4 is equal to 1/2." */
+  function example(modeId, t) {
+    if (modeId === 'equivalent') {
+      const f = equivalentForms(t).find(x => x.d !== t.d);
+      return f ? 'For example, ' + str(f) + ' is equal to ' + str(t) + '.' : '';
+    }
+    if (modeId === 'compare') {
+      // A fraction with a different denominator, a clear step above the target, so the example teaches.
+      const f = ALL_PROPER.find(x => x.d !== t.d && compare(x, t) > 0 && (x.n * t.d - t.n * x.d) * 6 >= x.d * t.d);
+      return f ? 'For example, ' + str(f) + ' is greater than ' + str(t) + '.' : '';
+    }
+    if (modeId === 'add') {
+      const a = F(1, t.d), b = F(t.n - 1, t.d);
+      return 'For example, ' + str(a) + ' + ' + str(b) + ' = ' + str(t) + '.';
+    }
+    return '';
+  }
 
   /* ---------- Review: one sentence on why a catch was a miss ---------- */
   function commonForms(a, b) {
@@ -256,5 +275,5 @@
 
   return { DENOMS, ADD_DENOMS, ALL_PROPER, EQ_TARGETS, CMP_TARGETS, LEVELS, MODES,
     gcd, lcm, F, simplify, compare, equal, sameForm, add, sub, str, words, denomWord, isProper, toDenom,
-    equivalentForms, rng, explain, shortWhy };
+    equivalentForms, rng, explain, shortWhy, example };
 });
