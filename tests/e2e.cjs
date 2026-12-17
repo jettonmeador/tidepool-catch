@@ -49,16 +49,24 @@ async function botPlay(page, mode, maxSeconds) {
     while (!g.over && t < maxSeconds) {
       const m = g.mode();
       const falling = g.shells.filter(s => s.state === 'fall');
-      const want = falling.filter(s => m.judge(s.f, g.target, { held: g.held }).ok === (mode === 'perfect'));
-      const avoid = falling.filter(s => m.judge(s.f, g.target, { held: g.held }).ok !== (mode === 'perfect'));
-      want.sort((a, b) => b.y - a.y);
-      let x = want.length ? want[0].x : g.crab.x;
+      const isGood = sh => m.judge(sh.f, g.target, { held: g.held }).ok;
+      const want = falling.filter(sh => isGood(sh) === (mode === 'perfect'));
+      const avoid = falling.filter(sh => isGood(sh) !== (mode === 'perfect'));
+      const cx = g.crab.x, top = 282;
+      let x = cx;
       if (mode === 'perfect') {
-        // Step aside if a wrong shell is about to land on the crab.
-        const danger = avoid.find(s => s.y > 230 && Math.abs(s.x - g.crab.x) < 60 && !(want[0] && Math.abs(want[0].x - s.x) > 120 && want[0].y > s.y));
-        if (danger && !(want[0] && want[0].y > danger.y)) x = danger.x > g.W / 2 ? danger.x - 110 : danger.x + 110;
+        // A careful player: go for the most urgent matching shell it can reach without
+        // walking under a wrong shell that is low enough to be caught on the way.
+        const safe = tx => !avoid.some(b => b.y > 190 && b.x > Math.min(cx, tx) - 46 && b.x < Math.max(cx, tx) + 46);
+        const reachable = want.filter(sh => (top - sh.y) / (sh.vy * g.speed()) + 0.15 > Math.abs(sh.x - cx) / 330 && safe(sh.x)).sort((p, q) => q.y - p.y);
+        if (reachable.length) x = reachable[0].x;
+        const danger = avoid.find(b => b.y > 220 && Math.abs(b.x - cx) < 50);
+        if (danger && !(reachable.length && Math.abs(reachable[0].x - cx) < 4 && reachable[0].y > danger.y)) x = danger.x > cx ? Math.max(50, danger.x - 100) : Math.min(g.W - 50, danger.x + 100);
+      } else {
+        want.sort((p, q) => q.y - p.y);
+        if (want.length) x = want[0].x;
       }
-      g.pointerX = x;
+      g.steer(x);
       g.update(dt);
       t += dt;
     }
@@ -70,6 +78,66 @@ async function botPlay(page, mode, maxSeconds) {
           : (m.held ? (m.shell.d !== m.target.d || m.held.n + m.shell.n !== m.target.n) : (m.shell.d !== m.target.d || m.shell.n >= m.target.n)) })),
       seconds: Math.round(t), stolen: g.stolen, score: g.score };
   }, [mode, maxSeconds]);
+}
+
+
+/* (3) The top bar never moves: drive it through every rule, score, combo and life count. */
+async function hudStable(page, label) {
+  await page.evaluate(() => document.fonts.ready);
+  const r = await page.evaluate(() => {
+    const g = window.__tp.game, TF = window.TPFractions;
+    const sel = ['.tp-hud', '#hud-target', '#hud-rule', '#hud-score', '#hud-combo', '#hud-lives', '#hud-progress', '#btn-pause', '#play'];
+    const rects = () => sel.map(q => { const e = document.querySelector(q); if (!e || !e.offsetParent) return null; const b = e.getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; });
+    const base = rects();
+    let worst = 0, what = '', clipped = [];
+    const states = [];
+    TF.EQ_TARGETS.forEach(t => states.push({ mode: 'equivalent', target: t, rule: TF.MODES.equivalent.rule(t) }));
+    TF.CMP_TARGETS.forEach(t => states.push({ mode: 'compare', target: t, rule: TF.MODES.compare.rule(t) }));
+    TF.ADD_DENOMS.forEach(d => { for (let n = 2; n < d; n++) { const t = TF.F(n, d); states.push({ mode: 'add', target: t, rule: TF.MODES.add.rule(t, { held: null }) }); for (let h = 1; h < n; h++) states.push({ mode: 'add', target: t, held: TF.F(h, d), rule: TF.MODES.add.rule(t, { held: TF.F(h, d) }) }); } });
+    const scores = [0, 5, 950, 12345, 99999], combos = [0, 1, 2, 3, 5, 6, 9, 12, 14], lives = [3, 2, 1, 0];
+    states.forEach((st, i) => {
+      const combo = combos[i % combos.length];
+      g.cb.hud({ score: scores[i % scores.length], combo, mult: Math.min(5, 1 + Math.floor(combo / 3)), lives: lives[i % lives.length],
+        caught: i % 21, goal: 20, target: st.target, held: st.held || null, mode: st.mode, rule: st.rule, targetChanged: i % 7 === 0 });
+      const now = rects();
+      now.forEach((b, j) => { if (!b || !base[j]) return; for (let k = 0; k < 4; k++) { const d = Math.abs(b[k] - base[j][k]); if (d > worst) { worst = d; what = sel[j] + ' with "' + st.rule + '"'; } } });
+      const rule = document.querySelector('#hud-rule');
+      if (rule.scrollHeight > rule.clientHeight + 1 || rule.scrollWidth > rule.clientWidth + 1) clipped.push(st.rule);
+    });
+    g.emitHud();
+    return { n: states.length, worst, what, clipped: [...new Set(clipped)].slice(0, 3), combo: document.querySelector('#hud-combo').textContent };
+  });
+  ok(r.worst <= 0.5, `${label}: top bar holds still through ${r.n} targets, scores, combos and lives (largest shift ${r.worst.toFixed(1)} px${r.worst > 0.5 ? ': ' + r.what : ''})`);
+  ok(r.clipped.length === 0, `${label}: every rule fits its 2-line slot${r.clipped.length ? ' (clipped: ' + r.clipped.join(' | ') + ')' : ''}`);
+  ok(/^x[1-5]$/.test(r.combo), `${label}: the combo reads simply, like "${r.combo}"`);
+}
+
+/* (2) Tags: one size for every fraction, digits at least 20 CSS px tall, never overlapping. */
+async function tagsReadable(page, label) {
+  const r = await page.evaluate(() => {
+    const g = window.__tp.game, TF = window.TPFractions;
+    const sizes = new Set(TF.ALL_PROPER.map(f => { const c = g.plate(f); return c.width + 'x' + c.height; }));
+    const tag = g.tagSize();
+    // Play 60 s and check every pair of tags on screen, every frame.
+    g.running = false;
+    let overlaps = 0, frames = 0;
+    for (let i = 0; i < 3600 && !g.over; i++) {
+      const s = g.shells.filter(s => s.state === 'fall').sort((a, b) => b.y - a.y)[0];
+      g.steer(s ? s.x : null);
+      g.update(1 / 60); frames++;
+      const live = g.shells.filter(s => s.state === 'fall' && s.t > 0.25);
+      for (let a = 0; a < live.length; a++) for (let b = a + 1; b < live.length; b++) {
+        const A = live[a], B = live[b];
+        if (Math.abs((A.x + A.sway) - (B.x + B.sway)) < tag.w && Math.abs(A.y - B.y) < tag.h) overlaps++;
+      }
+      if (g.lives < 2) g.lives = 3;
+    }
+    return { sizes: [...sizes], glyph: g.tagGlyphCss, w: tag.w, h: tag.h, overlaps, frames };
+  });
+  ok(r.sizes.length === 1, `${label}: all 42 fractions use one tag size (${r.sizes[0]} device px), always upright`);
+  ok(r.glyph >= 20, `${label}: tag digits are ${r.glyph.toFixed(1)} CSS px tall (at least 20)`);
+  ok(r.h / r.w < 1.2, `${label}: tags are close to square, not tall and thin (${r.w.toFixed(0)}x${r.h.toFixed(0)} units)`);
+  ok(r.overlaps === 0, `${label}: no 2 tags overlap in ${r.frames} frames of play`);
 }
 
 async function axe(page, label) {
@@ -104,14 +172,63 @@ async function axe(page, label) {
   await page.keyboard.press('Enter');
   await page.waitForTimeout(300);
   ok(await page.isVisible('#screen-game'), 'Enter starts the game');
-  ok(await page.evaluate(() => document.activeElement.id === 'game-h'), 'focus moves to the game heading');
-  const x0 = await page.evaluate(() => window.__tp.game.crab.x);
-  await page.keyboard.down('ArrowRight'); await page.waitForTimeout(400); await page.keyboard.up('ArrowRight');
-  await page.waitForTimeout(200);
-  const x1 = await page.evaluate(() => window.__tp.game.crab.x);
-  ok(x1 > x0 + 40, `ArrowRight moves the crab (${Math.round(x0)} -> ${Math.round(x1)})`);
-  await page.keyboard.down('a'); await page.waitForTimeout(300); await page.keyboard.up('a');
-  ok(await page.evaluate(() => window.__tp.game.crab.x) < x1 - 30, 'A moves the crab left');
+  // (6) Level intro card
+  ok(await page.isVisible('#intro') && await page.evaluate(() => document.activeElement.id === 'intro-start'), 'a level intro card shows, with focus on "Start now"');
+  ok((await page.textContent('#intro-rule')).includes('Catch shells equal to 1/2'), 'the intro card states the rule');
+  await page.waitForTimeout(400);
+  await shot(page, 'chromebook-intro');
+  ok(await page.evaluate(() => !window.__tp.game.running), 'shells wait while the intro card shows');
+  await page.waitForTimeout(2600);
+  ok(!(await page.isVisible('#intro')) && await page.evaluate(() => window.__tp.game.running), 'the intro card closes by itself and play starts');
+
+  // (1) One tap of an arrow key is a clear step; holding walks smoothly.
+  const crabX = () => page.evaluate(() => window.__tp.game.crab.x);
+  let x0 = await crabX();
+  await page.keyboard.down('ArrowRight'); await page.waitForTimeout(30); await page.keyboard.up('ArrowRight');
+  await page.waitForTimeout(500);
+  let x1 = await crabX();
+  ok(Math.abs(x1 - x0 - 44) < 1, `one quick ArrowRight tap moves one clear step (${Math.round(x1 - x0)} of 44 units, about half the crab)`);
+  x0 = x1;
+  // Fired from inside the page so harness lag can't stretch a tap into a hold.
+  await page.evaluate(async () => {
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    for (let i = 0; i < 3; i++) {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })); await wait(25);
+      document.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowLeft', bubbles: true })); await wait(40);
+    }
+  });
+  await page.waitForTimeout(500);
+  x1 = await crabX();
+  ok(Math.abs(x0 - x1 - 132) < 1, `3 quick ArrowLeft taps move 3 steps (${Math.round(x0 - x1)} of 132)`);
+  await page.evaluate(() => { const g = window.__tp.game; g.crab.x = 80; g.crab.vx = 0; g.walkTo = null; });
+  await page.keyboard.down('ArrowRight');
+  const samples = [];
+  for (let i = 0; i < 12; i++) { await page.waitForTimeout(50); samples.push(await crabX()); }
+  await page.keyboard.up('ArrowRight');
+  const steps = samples.slice(1).map((v, i) => v - samples[i]);
+  const later = steps.slice(4);
+  ok(steps.every(d => d > 0) && Math.max(...later) - Math.min(...later) < 6, `holding ArrowRight walks smoothly with no pauses (steps per 50 ms: ${steps.map(d => Math.round(d)).join(', ')})`);
+  await page.waitForTimeout(300);
+  const stopX = await crabX(); await page.waitForTimeout(300);
+  ok(Math.abs(await crabX() - stopX) < 0.5, 'letting go after a hold stops the crab');
+  x0 = await crabX();
+  await page.keyboard.down('a'); await page.waitForTimeout(30); await page.keyboard.up('a');
+  await page.waitForTimeout(500);
+  ok(Math.abs(x0 - await crabX() - 44) < 1, 'A works the same as ArrowLeft');
+  // Auto-repeat keydown events must not add extra steps.
+  x0 = await crabX();
+  await page.evaluate(() => { for (let i = 0; i < 5; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', repeat: i > 0, bubbles: true })); document.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowLeft', bubbles: true })); });
+  await page.waitForTimeout(500);
+  ok(Math.abs(x0 - await crabX() - 44) < 1, 'key auto-repeat does not add extra steps');
+  // A single click on the play area walks the crab all the way there.
+  const pbox = await page.locator('#play').boundingBox();
+  for (const frac of [0.85, 0.2]) {
+    await page.mouse.click(pbox.x + pbox.width * frac, pbox.y + pbox.height * 0.5);
+    await page.waitForTimeout(1300);
+    const want = await page.evaluate(f => Math.max(50, Math.min(window.__tp.game.W - 50, f * window.__tp.game.W)), frac);
+    const got = await crabX();
+    ok(Math.abs(got - want) < 2, `one click at ${Math.round(frac * 100)}% across walks the crab to that spot (${Math.round(got)} vs ${Math.round(want)})`);
+  }
   await page.waitForTimeout(2500);
   await shot(page, 'chromebook-play-level1');
   await page.keyboard.press('Escape');
@@ -160,7 +277,8 @@ async function axe(page, label) {
   console.log('Review and high scores');
   ok(await page.isVisible('#screen-review'), 'review screen appears after a round');
   ok(!(await page.isVisible('#btn-next')), '"Try the next level" stays hidden after a lost round');
-  ok(!(await page.isVisible('#name-form')), 'no high score form for a score of 0');
+  const lastScore = await page.evaluate(() => window.__tp.game.score);
+  ok((await page.isVisible('#name-form')) === (lastScore > 0), `the high score form shows only for a score worth saving (score ${lastScore})`);
   const misses = await page.$$eval('#miss-list li', lis => lis.map(li => ({ svg: !!li.querySelector('svg rect'), text: li.querySelector('.tp-miss__why').textContent })));
   ok(misses.length === 3 && misses.every(m => m.svg && /^Not quite: /.test(m.text)), 'each miss shows a fraction bar picture and a "Not quite" sentence');
   ok(await page.evaluate(() => document.activeElement.id === 'review-h'), 'focus moves to the review heading');
@@ -213,9 +331,10 @@ async function axe(page, label) {
     // Force a wrong catch right on the crab.
     g.shells.push({ f: TF.F(1, 3), x: g.crab.x, y: 300, vy: 30, t: 1, phase: 0, sway: 0, sprite: 'shell-snail', state: 'fall' });
     g.update(1 / 60);
-    return { shake: g.shake, flash: g.flash, reduced: g.reduced, practiceSpeed: sp, lives: g.lives };
+    g.update(0.05);
+    return { basket: g.basketOffset(), flash: g.flash, reduced: g.reduced, practiceSpeed: sp, lives: g.lives };
   });
-  ok(rm.reduced && rm.shake === 0 && rm.flash === 0 && rm.lives === 2, 'reduced motion: a wrong catch has no screen shake or flash');
+  ok(rm.reduced && rm.basket[0] === 0 && rm.flash === 0 && rm.lives === 2, 'reduced motion: a wrong catch has no basket shake or flash');
   ok(rm.practiceSpeed < 0.7, `practice speed is slower (${rm.practiceSpeed.toFixed(2)} vs 1.00)`);
   await page.evaluate(() => window.__tpDebug.show('title'));
   await page.uncheck('#screen-title [data-setting=reducedMotion]', { force: true });
@@ -226,9 +345,132 @@ async function axe(page, label) {
     const g = window.__tp.game; g.running = false;
     g.shells.push({ f: window.TPFractions.F(1, 3), x: g.crab.x, y: 300, vy: 30, t: 1, phase: 0, sway: 0, sprite: 'shell-snail', state: 'fall' });
     g.update(1 / 60);
-    return { shake: g.shake, speed: g.speed() };
+    g.update(0.05);
+    return { basket: g.basketOffset(), speed: g.speed() };
   });
-  ok(fx.shake > 0 && fx.speed === 1, 'regular motion and speed come back when switched off');
+  ok(fx.basket[0] !== 0 && fx.speed === 1, `a wrong catch shakes the basket (offset ${fx.basket.join(', ')}), and regular speed comes back`);
+
+  /* ---------- Missed shells, pacing and juice ---------- */
+  console.log('Missed shells, a lively start, and arcade feedback');
+  await page.evaluate(() => window.__tpDebug.start(1));
+  const sink = await page.evaluate(() => {
+    const g = window.__tp.game; g.running = false;
+    g.crab.x = 50; g.steer(null);
+    const seen = new Map(); let late = 0, tagShown = 0, caughtMissed = 0, landed = 0;
+    for (let i = 0; i < 1800; i++) {
+      g.crab.x = 50; g.walkTo = null; // stand still at the edge so shells land
+      g.update(1 / 60);
+      for (const s of g.shells) {
+        if (s.state === 'sink') {
+          if (!seen.has(s)) { seen.set(s, 0); landed++; }
+          seen.set(s, seen.get(s) + 1 / 60);
+          if (s.t > 0.62) late++;
+          if (s.t > 0.16 && g.shellAlpha(s).tag > 0) tagShown++;
+        }
+      }
+    }
+    const lingering = g.shells.filter(s => s.state === 'sink' && s.t > 0.62).length;
+    const waves = 0;
+    return { landed, late, tagShown, lingering };
+  });
+  ok(sink.landed > 5 && sink.late === 0 && sink.lingering === 0, `missed shells sink into the sand and are gone within 0.6 s (${sink.landed} checked)`);
+  ok(sink.tagShown === 0, 'a missed shell loses its tag within 0.15 s, so it never looks catchable');
+  const waveShot = await page.evaluate(() => {
+    const g = window.__tp.game; g.running = false;
+    for (let i = 0; i < 600; i++) { g.crab.x = 50; g.walkTo = null; g.update(1 / 60); if (g.effects.some(e => e.type === 'wave' && e.t > 0.15 && e.t < 0.3)) break; }
+    g.draw();
+    return g.effects.filter(e => e.type === 'wave').length;
+  });
+  ok(waveShot > 0, 'a small wave washes over each missed shell');
+  await shot(page, 'chromebook-missed-shell-wave');
+
+  // (5) Lively start: a careful player has 3 catches within about 15 s, but shells fall no faster.
+  const pace = await page.evaluate(() => {
+    window.__tpDebug.start(1);
+    const g = window.__tp.game; g.running = false;
+    const fallSpeeds = new Set();
+    let first = null, at15 = 0, at60 = 0, warmFall = 0, laterFall = 0;
+    for (let i = 0; i < 3600 && !g.over; i++) {
+      const s = g.shells.filter(s => s.state === 'fall').filter(s => g.mode().judge(s.f, g.target, { held: g.held }).ok).sort((a, b) => b.y - a.y)[0];
+      g.steer(s ? s.x : null);
+      const warm = g.warmingUp();
+      g.update(1 / 60);
+      for (const sh of g.shells) if (sh.state === 'fall') { const v = sh.vy * g.speed(); if (warm) warmFall = Math.max(warmFall, v); else if (!laterFall) laterFall = v; }
+      if (first == null && g.caught > 0) first = g.time;
+      if (g.time <= 15) at15 = g.caught;
+      if (g.time <= 60) at60 = g.caught;
+    }
+    return { first, at15, at60, warmFall, laterFall };
+  });
+  ok(pace.first != null && pace.first < 6, `the first catch comes within ${pace.first.toFixed(1)} s`);
+  ok(pace.at15 >= 3, `${pace.at15} shells caught in the first 15 s (was 3 in about a minute)`);
+  ok(pace.at60 >= 12, `${pace.at60} of 15 shells caught in the first minute by a careful player`);
+  ok(pace.warmFall <= pace.laterFall + 0.01, `warm-up shells fall no faster than later ones (${pace.warmFall.toFixed(0)} vs ${pace.laterFall.toFixed(0)} units/s)`);
+
+  // (6) Juice: happy crab and sparkle on a right catch, combo bursts at x3 and x5.
+  const juice = await page.evaluate(() => {
+    window.__tpDebug.start(1);
+    const g = window.__tp.game, TF = window.TPFractions; g.running = false;
+    const drop = good => {
+      g.shells.length = 0; g.spawnTimer = 99; g.starfish = null;
+      let f; for (let i = 0; i < 200; i++) { f = g.mode().spawn(g.r, g.target, { held: g.held }); if (g.mode().judge(f, g.target, { held: g.held }).ok === good) break; }
+      g.shells.push({ f, x: g.crab.x, y: 300, vy: 36, t: 1, phase: 0, sway: 0, sprite: 'shell-conch', state: 'fall' });
+      g.update(1 / 60);
+    };
+    drop(true);
+    const happy = g.crab.happy > 0 && g.effects.filter(e => e.type === 'sparkle').length >= 2;
+    const out = { happy, bursts: [] };
+    for (let i = 2; i <= 12; i++) {
+      drop(true);
+      const fresh = e => e.t <= 1 / 60 + 1e-9;
+      const banner = g.effects.find(e => e.type === 'banner' && fresh(e));
+      if (banner) out.bursts.push({ combo: g.combo, text: banner.text, rays: g.effects.filter(e => e.type === 'ray' && fresh(e)).length });
+      for (let k = 0; k < 90; k++) { g.spawnTimer = 99; g.update(1 / 60); }
+    }
+    g.draw();
+    return out;
+  });
+  ok(juice.happy, 'a right catch makes the crab hop happily, with sparkles at the basket and the shell');
+  ok(juice.bursts.length === 2 && juice.bursts[0].text === 'COMBO x3' && juice.bursts[1].text === 'COMBO x5' && juice.bursts.every(b => b.rays === 8),
+    `combo bursts fire at x3 and x5 (${juice.bursts.map(b => b.text + ' at ' + b.combo + ' in a row').join(', ')})`);
+  await page.evaluate(() => {
+    const g = window.__tp.game; g.combo = 11; g.update(1 / 60);
+    let f; for (let i = 0; i < 200; i++) { f = g.mode().spawn(g.r, g.target, { held: g.held }); if (g.mode().judge(f, g.target, {}).ok) break; }
+    g.shells.push({ f, x: g.crab.x, y: 300, vy: 36, t: 1, phase: 0, sway: 0, sprite: 'shell-conch', state: 'fall' });
+    for (let i = 0; i < 14; i++) g.update(1 / 60);
+    g.draw();
+  });
+  await shot(page, 'chromebook-combo-burst');
+  const rmJuice = await page.evaluate(() => {
+    window.__tpDebug.start(1);
+    const g = window.__tp.game; g.running = false; g.reduced = true; g.combo = 5;
+    let f; for (let i = 0; i < 200; i++) { f = g.mode().spawn(g.r, g.target, {}); if (g.mode().judge(f, g.target, {}).ok) break; }
+    g.shells.push({ f, x: g.crab.x, y: 300, vy: 36, t: 1, phase: 0, sway: 0, sprite: 'shell-conch', state: 'fall' });
+    g.update(1 / 60);
+    return { banner: g.effects.some(e => e.type === 'banner'), rays: g.effects.filter(e => e.type === 'ray').length };
+  });
+  ok(rmJuice.banner && rmJuice.rays === 0, 'reduced motion keeps the combo banner but drops the moving sparkle burst');
+
+  // End-of-round score count-up.
+  await page.evaluate(() => window.__tpDebug.start(1));
+  await botPlay(page, 'perfect', 600);
+  await page.waitForTimeout(1050);
+  const mid = await page.evaluate(() => [document.querySelector('#score-count').textContent, document.querySelector('#review-summary dd .tp-visually-hidden').textContent]);
+  await page.waitForTimeout(1800);
+  const end = await page.evaluate(() => document.querySelector('#score-count').textContent);
+  ok(mid[0] !== mid[1] && end === mid[1], `the score counts up on the review (${mid[0]} ... ${end}), and screen readers get the final score`);
+  await page.evaluate(() => { window.__tp.settings.reducedMotion = true; window.__tpDebug.start(1); });
+  await botPlay(page, 'perfect', 600);
+  await page.waitForTimeout(1000);
+  const rmCount = await page.evaluate(() => [document.querySelector('#score-count').textContent, document.querySelector('#review-summary dd .tp-visually-hidden').textContent]);
+  ok(rmCount[0] === rmCount[1], 'reduced motion shows the final score at once');
+  await page.evaluate(() => { window.__tp.settings.reducedMotion = false; });
+
+  /* ---------- Layout checks at Chromebook size ---------- */
+  await page.evaluate(() => window.__tpDebug.start(4));
+  await hudStable(page, 'Chromebook');
+  await page.evaluate(() => window.__tpDebug.start(1));
+  await tagsReadable(page, 'Chromebook');
   ok(page.errors.length === 0, 'no page errors' + (page.errors.length ? ': ' + page.errors.join(' | ') : ''));
   await page.context().close();
 
@@ -238,12 +480,22 @@ async function axe(page, label) {
   await shot(page, 'phone-title');
   ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scrolling on the title screen');
   await page.tap('[data-level="1"]');
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(500);
+  ok(await page.isVisible('#intro'), 'the level intro card shows on a phone');
+  await shot(page, 'phone-intro');
+  await page.tap('#intro-start');
+  await page.waitForTimeout(200);
+  ok(await page.evaluate(() => window.__tp.game.running), '"Start now" starts at once');
   ok(await page.isVisible('#touchpad'), 'move buttons show on a touch screen');
   const box = await page.locator('#play').boundingBox();
   ok(box.width >= 370 && box.height >= 300, `play area fills the phone width (${Math.round(box.width)}x${Math.round(box.height)})`);
+  // (1) A single quick tap walks the crab all the way to that spot.
+  await page.touchscreen.tap(box.x + box.width * 0.85, box.y + box.height * 0.8);
+  await page.waitForTimeout(1300);
+  const tapWant = await page.evaluate(() => Math.min(window.__tp.game.W - 50, 0.85 * window.__tp.game.W));
+  const tapGot = await page.evaluate(() => window.__tp.game.crab.x);
+  ok(Math.abs(tapGot - tapWant) < 1, `one quick tap walks the crab to that spot (${Math.round(tapGot)} vs ${Math.round(tapWant)})`);
   const px0 = await page.evaluate(() => window.__tp.game.crab.x);
-  await page.touchscreen.tap(box.x + box.width * 0.1, box.y + box.height * 0.8);
   const cdp = await page.context().newCDPSession(page);
   const tx = box.x + box.width * 0.1, ty = box.y + box.height * 0.8;
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: tx, y: ty }] });
@@ -251,12 +503,14 @@ async function axe(page, label) {
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   const px1 = await page.evaluate(() => window.__tp.game.crab.x);
   ok(px1 < px0 - 40, `holding a finger on the left moves the crab left (${Math.round(px0)} -> ${Math.round(px1)})`);
+  await page.waitForTimeout(700); // let it finish walking to the finger
+  const px1b = await page.evaluate(() => window.__tp.game.crab.x);
   const bb = await page.locator('[data-move=right]').boundingBox();
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: bb.x + bb.width / 2, y: bb.y + bb.height / 2 }] });
   await page.waitForTimeout(400);
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   const px2 = await page.evaluate(() => window.__tp.game.crab.x);
-  ok(px2 > px1 + 40, `holding "Move right" moves the crab right (${Math.round(px1)} -> ${Math.round(px2)})`);
+  ok(px2 > px1b + 80, `holding "Move right" walks the crab right (${Math.round(px1b)} -> ${Math.round(px2)})`);
   ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scrolling while playing');
   await page.waitForTimeout(2500);
   await shot(page, 'phone-play-level1');
@@ -265,8 +519,12 @@ async function axe(page, label) {
   await shot(page, 'phone-pause');
   ok(await page.evaluate(() => window.__tp.game.paused), 'Pause button pauses');
   await page.evaluate(() => document.querySelector('#pause-dialog').close());
+  await page.evaluate(() => window.__tpDebug.start(4));
+  await hudStable(page, 'Phone');
+  await page.evaluate(() => window.__tpDebug.start(1));
+  await tagsReadable(page, 'Phone');
   await page.evaluate(() => window.__tpDebug.start(3));
-  await page.evaluate(() => { const g = window.__tp.game; g.running = false; for (let i = 0; i < 400 && !g.held; i++) { const m = g.mode(); const s = g.shells.filter(s => s.state === 'fall' && m.judge(s.f, g.target, { held: g.held }).ok).sort((a, b) => b.y - a.y)[0]; g.pointerX = s ? s.x : g.crab.x; g.update(1 / 60); } for (let i = 0; i < 90; i++) g.update(1 / 60); g.draw(); });
+  await page.evaluate(() => { const g = window.__tp.game; g.running = false; for (let i = 0; i < 400 && !g.held; i++) { const m = g.mode(); const s = g.shells.filter(s => s.state === 'fall' && m.judge(s.f, g.target, { held: g.held }).ok).sort((a, b) => b.y - a.y)[0]; g.steer(s ? s.x : g.crab.x); g.update(1 / 60); } for (let i = 0; i < 90; i++) g.update(1 / 60); g.draw(); });
   await shot(page, 'phone-play-level3-holding');
   await page.evaluate(() => window.__tpDebug.endRound(false));
   await page.waitForTimeout(1200);
@@ -284,6 +542,9 @@ async function axe(page, label) {
   const lb = await page.locator('#play').boundingBox();
   ok(lb.y + lb.height <= 390 + 1, `play area fits on screen sideways (${Math.round(lb.width)}x${Math.round(lb.height)}, bottom ${Math.round(lb.y + lb.height)})`);
   await shot(page, 'phone-landscape-play-level2');
+  await hudStable(page, 'Phone sideways');
+  await page.evaluate(() => window.__tpDebug.start(1));
+  await tagsReadable(page, 'Phone sideways');
   await page.context().close();
 
   /* ---------- 7. Desktop and frame timing on a slowed CPU ---------- */
@@ -295,6 +556,25 @@ async function axe(page, label) {
   await page.evaluate(() => { const g = window.__tp.game; g.gull.timer = 0.2; });
   await page.waitForTimeout(1400);
   await shot(page, 'desktop-play-level4');
+  await hudStable(page, 'Desktop');
+  await page.evaluate(() => window.__tpDebug.start(1));
+  await tagsReadable(page, 'Desktop');
+
+  /* ---------- 8. Teacher guide ---------- */
+  console.log('Teacher guide');
+  await page.evaluate(() => window.__tpDebug.show('title'));
+  await page.click('footer a[href="teacher.html"]');
+  await page.waitForLoadState('load');
+  ok(page.url().endsWith('teacher.html'), 'the footer links to the teacher guide');
+  const tText = await page.textContent('main');
+  ok(['4.NF.A.1', '4.NF.A.2', '4.NF.B.3a', '4.NF.B.3b', '5.NF.A.1'].every(c => tText.includes(c)), 'it lists the grade 4 and 5 standards');
+  ok(['What each level practices', 'station rotation', 'Reading the review screen'].every(c => tText.includes(c)), 'it covers levels, station rotations and the review screen');
+  ok(await page.evaluate(() => [...document.images].every(i => i.complete && i.naturalWidth > 0)), 'its images load');
+  await axe(page, 'teacher guide');
+  if (shotsDir) await page.screenshot({ path: path.join(shotsDir, 'desktop-teacher.png'), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scrolling on the teacher guide at 390px');
+  if (shotsDir) await page.screenshot({ path: path.join(shotsDir, 'phone-teacher.png'), fullPage: true });
   await page.context().close();
 
   page = await open(browser, { width: 1366, height: 768 });
@@ -309,7 +589,7 @@ async function axe(page, label) {
     function step(now) {
       gaps.push(now - last); last = now;
       const s = g.shells.filter(s => s.state === 'fall').sort((a, b) => b.y - a.y)[0];
-      g.pointerX = s ? s.x : null;
+      g.steer(s ? s.x : null);
       if (g.gull.state === 'away') g.gull.timer = Math.min(g.gull.timer, 1);
       if (g.lives < 2) g.lives = 3;
       if (now - t0 < 6000 && !g.over) requestAnimationFrame(step);

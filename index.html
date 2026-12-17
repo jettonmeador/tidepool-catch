@@ -25,6 +25,7 @@
         <li><a class="tl-nav__link" href="#" data-go="title" aria-current="page">Play</a></li>
         <li><a class="tl-nav__link" href="#" data-go="scores">High scores</a></li>
         <li><a class="tl-nav__link" href="#how" data-go="how">How to play</a></li>
+        <li><a class="tl-nav__link" href="teacher.html">For teachers</a></li>
       </ul>
     </div>
   </header>
@@ -94,6 +95,15 @@
       <div class="tp-stage" id="stage">
         <canvas id="play" class="tp-canvas" role="img" aria-label="Play area: a hermit crab on the sand catches shells sinking through a tide pool."></canvas>
         <p class="tp-toast" id="toast" aria-hidden="true" hidden></p>
+        <div class="tp-intro" id="intro" hidden>
+          <div class="tl-card tl-card--accent tp-intro__card">
+            <span class="tl-label" id="intro-kicker">Level 1</span>
+            <h2 class="tl-card__title tp-intro__title" id="intro-title">Equal shells</h2>
+            <p class="tp-intro__rule" id="intro-rule"></p>
+            <p class="tl-small" id="intro-goal"></p>
+            <button class="tl-btn tl-btn--primary" type="button" id="intro-start">Start now</button>
+          </div>
+        </div>
       </div>
       <div class="tp-touchpad" id="touchpad">
         <button class="tl-btn tl-btn--secondary tp-touchpad__btn" type="button" data-move="left">
@@ -105,7 +115,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>
         </button>
       </div>
-      <p class="tp-controls-hint tl-small" id="controls-hint"><span class="tp-hint-keys">Move with the arrow keys or A and D, or drag on the play area. Escape pauses.</span><span class="tp-hint-touch">Drag or tap on the play area, or hold a Move button.</span></p>
+      <p class="tp-controls-hint tl-small" id="controls-hint"><span class="tp-hint-keys">Tap an arrow key or A and D for a step, or hold to walk. Click or drag on the play area to walk there. Escape pauses.</span><span class="tp-hint-touch">Drag or tap on the play area, or hold a Move button.</span></p>
     </section>
 
     <!-- ============ Review ============ -->
@@ -161,7 +171,7 @@
   <footer class="tp-footer">
     <div class="tp-footer__inner">
       <img src="assets/brand/logo-mark.svg" alt="" width="28" height="28">
-      <p class="tl-fine">Tidepool Catch · Build 7 · Tideline Learning Studio. Scores and settings stay on this device.</p>
+      <p class="tl-fine">Tidepool Catch · Build 7 · Tideline Learning Studio. Scores and settings stay on this device. <a href="teacher.html">Teacher guide</a></p>
     </div>
   </footer>
 

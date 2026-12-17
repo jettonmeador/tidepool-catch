@@ -156,8 +156,8 @@
       return F(3, 4);
     },
     rule(t, state) {
-      if (state && state.held) return 'You have ' + str(state.held) + '. Catch the shell that makes ' + str(t);
-      return 'Catch 2 shells that add up to ' + str(t);
+      if (state && state.held) return 'You have ' + str(state.held) + '. Catch what makes ' + str(t);
+      return 'Catch 2 shells that add to ' + str(t);
     },
     judge(s, t, state) {
       const held = state && state.held;

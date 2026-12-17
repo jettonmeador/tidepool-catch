@@ -71,6 +71,9 @@
       tone(220, 0.22, { type: 'sawtooth', vol: 0.14, slide: 110 });
       noise(0.12, { freq: 500, vol: 0.12 });
     },
+    combo(mult) { const top = mult >= 5 ? 88 : 84; [72, 76, 79, top].forEach((n, i) => tone(NOTE(n), 0.1, { type: 'square', vol: 0.16, delay: i * 0.055 })); },
+    count() { tone(NOTE(84), 0.03, { type: 'square', vol: 0.05 }); },
+    intro() { tone(NOTE(67), 0.1, { type: 'triangle', vol: 0.22 }); tone(NOTE(72), 0.16, { type: 'triangle', vol: 0.22, delay: 0.12 }); },
     bonus() { [72, 76, 79, 84, 88].forEach((n, i) => tone(NOTE(n), 0.09, { type: 'triangle', vol: 0.3, delay: i * 0.06 })); },
     target() { tone(NOTE(79), 0.08, { type: 'triangle', vol: 0.25 }); tone(NOTE(84), 0.14, { type: 'triangle', vol: 0.25, delay: 0.09 }); },
     gull() {

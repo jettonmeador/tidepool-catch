@@ -58,6 +58,7 @@ Use the prompt in the Illustration style section of `index.html` for every gener
 | `index.html` | The whole game: title and level select, play screen, pause dialog, review, high scores. |
 | `tokens.css`, `components.css` | Copied from the brand kit. Don't edit here. |
 | `game.css` | Page styles for the game. Tokens only. |
+| `teacher.html` | Teacher guide: levels, standards, station rotation, reading the review. Linked from the footer and nav. |
 | `js/fractions.js` | Every fraction rule, target, shell generator and review sentence. No DOM. |
 | `js/game.js` | The canvas engine: crab, shells, seagull, starfish, effects, scoring. |
 | `js/ui.js` | Screens, HUD, settings, pause, review pictures, name entry, high scores. |
@@ -80,6 +81,10 @@ Save finished work to `main` unless told otherwise.
 - **Pixel art stays crisp.** Draw sprites at whole sprite pixels with `imageSmoothingEnabled = false`, and use `image-rendering: pixelated` in CSS. Don't blur or smooth-scale the art.
 - **Canvas colors come from tokens.** `js/game.js` reads `--tl-*` values at start. The sprite and background PNGs are artwork, the same exception as inline SVG art.
 - **The jump frame isn't used.** `assets/sprites/crab-jump.png` shows the crab out of its shell, so the crab hops with a walk frame instead.
-- **Accessibility.** Keyboard and touch both work for play. Escape or P pauses, and so does leaving the tab. Reduced motion turns off screen shake, flashing, drifting text and the sparkle burst. Every state has words, not color alone.
+- **Accessibility.** Keyboard and touch both work for play. Escape or P pauses, and so does leaving the tab. Reduced motion turns off the basket shake, flashing, drifting text and the sparkle burst. Every state has words, not color alone.
+- **Movement.** A key tap moves one 44-unit step (`STEP`), a key held past 0.14 s walks smoothly, and a click or tap on the canvas walks the crab to that spot. Tap timing uses real time, not game time.
+- **Tags.** Every fraction tag is the same fixed, upright size whatever the shell, with glyphs at least 20 CSS px. `tests/e2e.cjs` checks size, shape and overlaps.
+- **HUD.** Each top bar part has a fixed width and height so nothing moves during play. The combo reads `x1` to `x5`.
+- **Juice stays calm.** Happy crab and sparkles on a catch, a basket shake on a wrong catch, a burst at x3 and x5, an intro card and a score count-up. Reduced motion drops the shake, rays and count-up animation but keeps the words.
 - **Privacy.** Scores (3 letters each) and settings live in `localStorage` on the device. Nothing is sent anywhere.
 - **Before you finish:** `npm test`, `npm run e2e`, `npm run check`, then look at the screenshots `npm run e2e -- --shots shots/` saves.

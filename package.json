@@ -6,7 +6,7 @@
   "scripts": {
     "test": "node --test tests/fractions.test.js",
     "e2e": "node tests/e2e.cjs",
-    "check": "node scripts/check.cjs index.html"
+    "check": "node scripts/check.cjs index.html teacher.html"
   },
   "devDependencies": {
     "axe-core": "^4.14.1",

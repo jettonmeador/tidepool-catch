@@ -155,7 +155,7 @@
     return Math.max(220, window.innerHeight - (top - window.scrollY) - below - 8);
   }
 
-  function startGame(levelId) {
+  function startGame(levelId, opts) {
     lastLevel = levelId;
     show('game');
     if (game) game.stop();
@@ -168,16 +168,48 @@
       reducedMotion: settings.reducedMotion,
       seed: params.has('seed') ? +params.get('seed') : undefined,
       maxHeight: stageMaxHeight,
+      maxWidth: () => $('#screen-game').clientWidth,
       callbacks: { hud: updateHud, announce: m => announce(m), miss: onMiss, end: onEnd }
     });
     if (DEBUG) window.__tp = { game, settings };
     Snd.ensure();
-    Snd.startMusic();
-    game.start();
     window.scrollTo(0, 0);
+    if (opts && opts.skipIntro) beginPlay();
+    else showIntro(level);
   }
 
+  /* ---------- Level intro card: a short "get ready" before the shells fall ---------- */
+  let introTimer = null;
+  const intro = $('#intro');
+  function showIntro(level) {
+    game.draw();
+    $('#intro-kicker').textContent = 'Level ' + level.id + ' · ' + level.short;
+    $('#intro-title').textContent = level.name;
+    $('#intro-rule').textContent = game.ruleText() + '.';
+    $('#intro-goal').textContent = 'Catch ' + level.goal + ' shells to finish the round.' + (level.gull ? ' Watch out for the seagull.' : '');
+    intro.hidden = false;
+    intro.classList.remove('is-leaving');
+    Snd.sfx.intro();
+    announce('Level ' + level.id + ', ' + level.name + '. ' + game.ruleText() + '. Starting in a moment.');
+    $('#intro-start').focus({ preventScroll: true });
+    clearTimeout(introTimer);
+    introTimer = setTimeout(beginPlay, INTRO_MS);
+  }
+  const INTRO_MS = 2600;
+  function introShowing() { return !intro.hidden; }
+  function beginPlay() {
+    clearTimeout(introTimer);
+    if (!game || game.running || game.over) return;
+    intro.hidden = true;
+    Snd.startMusic();
+    game.start();
+    canvas.focus({ preventScroll: true });
+  }
+  $('#intro-start').addEventListener('click', () => { Snd.ensure(); beginPlay(); });
+
   function endGame() {
+    clearTimeout(introTimer);
+    intro.hidden = true;
     if (game) { game.stop(); }
     Snd.stopMusic();
     const d = $('#pause-dialog'); if (d.open) d.close('silent');
@@ -188,7 +220,7 @@
     $('#hud-target').innerHTML = '<span class="tp-frac__n">' + h.target.n + '</span><span class="tp-frac__d">' + h.target.d + '</span>';
     $('#hud-rule').textContent = h.rule;
     $('#hud-score').textContent = h.score.toLocaleString();
-    $('#hud-combo').textContent = 'x' + h.mult + (h.combo ? ' (' + h.combo + ' in a row)' : '');
+    $('#hud-combo').textContent = 'x' + h.mult;
     const lives = $('#hud-lives');
     if (lives.childElementCount !== 3) lives.innerHTML = '<img class="tp-pixel" src="assets/sprites/bubble.png" alt="" width="30" height="30">'.repeat(3);
     Array.from(lives.children).forEach((img, i) => img.classList.toggle('is-lost', i >= h.lives));
@@ -227,6 +259,7 @@
   /* ---------- Pause ---------- */
   const dialog = $('#pause-dialog');
   function pauseGame(reason) {
+    if (introShowing()) { clearTimeout(introTimer); return; } // wait on the intro card until they press Start
     if (!game || current !== 'game' || dialog.open) return;
     if (!game.pause()) return;
     Snd.stopMusic();
@@ -257,21 +290,28 @@
   const LEFT = new Set(['ArrowLeft', 'a', 'A']), RIGHT = new Set(['ArrowRight', 'd', 'D']);
   document.addEventListener('keydown', e => {
     if (current !== 'game' || !game || dialog.open) return;
+    if (introShowing()) {
+      if (LEFT.has(e.key) || RIGHT.has(e.key)) beginPlay(); // an arrow key starts at once and takes the step
+      else return;
+    }
     if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') { e.preventDefault(); pauseGame('key'); return; }
     if (e.target.closest && e.target.closest('button, a, input') && (e.key === 'Enter' || e.key === ' ')) return;
-    if (LEFT.has(e.key)) { game.setKey('left', true); e.preventDefault(); }
-    if (RIGHT.has(e.key)) { game.setKey('right', true); e.preventDefault(); }
+    const dir = LEFT.has(e.key) ? 'left' : RIGHT.has(e.key) ? 'right' : null;
+    if (!dir) return;
+    e.preventDefault();
+    if (!e.repeat) game.keyDown(dir); // auto-repeat must not add extra steps
   });
   document.addEventListener('keyup', e => {
     if (!game) return;
-    if (LEFT.has(e.key)) game.setKey('left', false);
-    if (RIGHT.has(e.key)) game.setKey('right', false);
+    if (LEFT.has(e.key)) game.keyUp('left');
+    if (RIGHT.has(e.key)) game.keyUp('right');
   });
 
   /* ---------- Touch and mouse: drag or tap to move ---------- */
   let dragging = false;
   canvas.addEventListener('pointerdown', e => {
     if (!game) return;
+    if (introShowing()) beginPlay();
     dragging = true;
     canvas.setPointerCapture && canvas.setPointerCapture(e.pointerId);
     game.pointerTo(e.clientX);
@@ -279,7 +319,7 @@
     e.preventDefault();
   });
   canvas.addEventListener('pointermove', e => { if (dragging && game) game.pointerTo(e.clientX); });
-  const up = () => { dragging = false; if (game) game.pointerTo(null); };
+  const up = () => { dragging = false; }; // the crab finishes walking to the spot
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
   canvas.tabIndex = 0;
@@ -287,7 +327,7 @@
   /* On-screen move buttons for touch screens: hold to move. */
   $$('[data-move]').forEach(btn => {
     const dir = btn.dataset.move;
-    const on = e => { if (game) game.setKey(dir, true); Snd.ensure(); e.preventDefault(); };
+    const on = e => { if (!game) return; if (introShowing()) beginPlay(); game.setKey(dir, true); Snd.ensure(); e.preventDefault(); };
     const off = () => { if (game) game.setKey(dir, false); };
     btn.addEventListener('pointerdown', on);
     ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => btn.addEventListener(t, off));
@@ -310,11 +350,12 @@
       ? 'You caught all ' + r.goal + ' shells' + (r.misses.length ? ', and the misses below are worth a second look.' : ' without a single wrong catch. That careful checking paid off.')
       : 'You caught ' + r.caught + ' of ' + r.goal + ' shells. Each miss below shows what the fractions look like, so the next round goes further.';
     $('#review-summary').innerHTML =
-      '<div><dt>Score</dt><dd>' + r.score.toLocaleString() + '</dd></div>' +
+      '<div><dt>Score</dt><dd><span class="tp-visually-hidden">' + r.score.toLocaleString() + '</span><span aria-hidden="true" id="score-count">' + (settings.reducedMotion ? r.score.toLocaleString() : '0') + '</span></dd></div>' +
       '<div><dt>Shells caught</dt><dd>' + r.caught + ' of ' + r.goal + '</dd></div>' +
       '<div><dt>Best combo</dt><dd>' + (r.bestCombo ? r.bestCombo + ' in a row' : 'None yet') + '</dd></div>' +
       '<div><dt>Misses</dt><dd>' + r.misses.length + '</dd></div>';
 
+    countUp($('#score-count'), r.score);
     const list = $('#miss-list');
     list.innerHTML = r.misses.map(m => '<li class="tl-card tp-miss">' + missFigure(m) + '<p class="tp-miss__why">' + esc(TF.explain(m)) + '</p></li>').join('');
     $('#misses-empty').hidden = r.misses.length > 0;
@@ -328,6 +369,25 @@
     $('#name-error').hidden = true;
     $('#name-field').classList.remove('tl-field--error');
     announce((r.won ? 'Round complete. ' : 'Out of bubbles. ') + 'Score ' + r.score + '. ' + r.misses.length + ' misses to review.' + (form.hidden ? '' : ' New high score: enter your 3 letters.'));
+  }
+
+  /* End-of-round score count-up (about 1.2 s). Reduced motion shows the final score at once.
+     Screen readers get the final number from a hidden copy, never the moving one. */
+  let countRaf = 0;
+  function countUp(el, to) {
+    cancelAnimationFrame(countRaf);
+    if (settings.reducedMotion || to <= 0) { el.textContent = to.toLocaleString(); return; }
+    const t0 = performance.now(), dur = Math.min(1600, 600 + to / 10);
+    let lastTick = 0;
+    const step = now => {
+      const p = Math.min(1, (now - t0) / dur);
+      const eased = 1 - Math.pow(1 - p, 3);
+      el.textContent = Math.round(to * eased).toLocaleString();
+      if (now - lastTick > 70 && p < 1) { Snd.sfx.count(); lastTick = now; }
+      if (p < 1) countRaf = requestAnimationFrame(step);
+      else el.closest('dd').classList.add('is-done');
+    };
+    countRaf = requestAnimationFrame(step);
   }
 
   /* Fraction bar pictures for the review. Text labels carry the meaning;
@@ -441,7 +501,7 @@
 
   if (DEBUG) {
     window.__tpDebug = {
-      start: startGame, show, pause: pauseGame, settings, scores,
+      start: (l, withIntro) => startGame(l, { skipIntro: !withIntro }), show, pause: pauseGame, settings, scores, beginPlay,
       endRound(won) {
         if (!game) return;
         // Add sample misses of every kind so the review can be checked.

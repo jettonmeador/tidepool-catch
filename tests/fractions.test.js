@@ -176,3 +176,13 @@ test('levels: 4 levels, level 4 mixes all 3 rules and has the seagull', () => {
   assert.ok(T.LEVELS[3].gull);
   T.LEVELS.forEach(l => l.modes.forEach(m => assert.ok(T.MODES[m] && l.perTarget[m] > 0)));
 });
+
+test('every rule shown in the top bar is short enough for its fixed 2-line slot', () => {
+  const rules = [];
+  T.EQ_TARGETS.forEach(t => rules.push(T.MODES.equivalent.rule(t)));
+  T.CMP_TARGETS.forEach(t => rules.push(T.MODES.compare.rule(t)));
+  T.ADD_DENOMS.forEach(d => { for (let n = 2; n < d; n++) { const t = F(n, d); rules.push(T.MODES.add.rule(t, { held: null })); for (let h = 1; h < n; h++) rules.push(T.MODES.add.rule(t, { held: F(h, d) })); } });
+  const longest = rules.reduce((a, b) => (b.length > a.length ? b : a));
+  assert.ok(longest.length <= 40, 'longest rule: ' + longest); // the browser test checks it fits 2 lines at every size
+  rules.forEach(r => assert.ok(!r.includes('!')));
+});

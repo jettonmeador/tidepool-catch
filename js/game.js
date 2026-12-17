@@ -12,7 +12,16 @@
   const FEET_Y = 340;       // where the crab stands
   const WATER_Y = 122;      // shells appear just under the surface
   const LAND_Y = FEET_Y - 20;
+  const SINK_TIME = 0.6;    // a missed shell is gone this many seconds after it lands
+  const TAG_FADE = 0.15;    // its tag is gone after this many
   const SHELLS = ['shell-conch', 'shell-scallop', 'shell-snail', 'shell-spire'];
+  // Where the tag sits on each shell (logical units from the sprite center), so it covers the shell's body.
+  const TAG_OFFSET = { 'shell-conch': [-4, 6], 'shell-scallop': [0, 4], 'shell-snail': [0, 4], 'shell-spire': [-6, 8] };
+  const TAG_UNITS = { w: 19, h: 21 }; // tag size in font pixels, the same for every fraction
+  const STEP = 44;          // one tap of an arrow key moves this far (about half the crab)
+  const HOLD_DELAY = 0.14;  // seconds before a held key switches from a step to smooth walking
+  const BASKET_X = 37;      // sprite columns from here right are the basket
+  const WARMUP_CATCHES = 3, WARMUP_SECONDS = 14;
 
   /* ---------- Assets ---------- */
   const SPRITE_NAMES = ['crab-walk-1', 'crab-walk-2', 'crab-walk-3', 'crab-jump', 'shell-conch', 'shell-scallop', 'shell-snail', 'shell-spire',
@@ -28,7 +37,22 @@
   function loadAssets(base) {
     const jobs = SPRITE_NAMES.map(n => loadImage(base + 'sprites/' + n + '.png').then(img => [n, img]));
     jobs.push(loadImage(base + 'background.png').then(img => ['background', img]));
-    return Promise.all(jobs).then(pairs => Object.fromEntries(pairs));
+    return Promise.all(jobs).then(pairs => {
+      const a = Object.fromEntries(pairs);
+      ['crab-walk-1', 'crab-walk-2', 'crab-walk-3'].forEach(n => {
+        const [body, basket] = splitBasket(a[n]);
+        a[n + '-body'] = body; a[n + '-basket'] = basket;
+      });
+      return a;
+    });
+  }
+  /* Cut the basket off the crab sprite so it can shake on its own. */
+  function splitBasket(img) {
+    const make = () => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; return c; };
+    const body = make(), basket = make();
+    const b = body.getContext('2d'); b.drawImage(img, 0, 0); b.clearRect(BASKET_X, 11, img.width - BASKET_X, img.height - 11);
+    const k = basket.getContext('2d'); k.drawImage(img, BASKET_X, 11, img.width - BASKET_X, img.height - 11, BASKET_X, 11, img.width - BASKET_X, img.height - 11);
+    return [body, basket];
   }
 
   /* Colors for the canvas come from the brand tokens, read once. */
@@ -52,7 +76,8 @@
     this.reduced = !!opts.reducedMotion;
     this.plateCache = new Map();
     this.keys = { left: false, right: false };
-    this.pointerX = null;
+    this.keyDownAt = { left: 0, right: 0 };
+    this.walkTo = null; this.walkMax = 330;
     this.running = false; this.paused = false; this.over = false;
     this.stats = { frames: 0, work: 0, worst: 0 };
     this.reset();
@@ -66,12 +91,12 @@
     this.score = 0; this.combo = 0; this.bestCombo = 0; this.lives = 3;
     this.caught = 0; this.misses = []; this.catches = 0; this.stolen = 0;
     this.shells = []; this.effects = []; this.starfish = null;
-    this.crab = { x: this.W / 2, vx: 0, facing: 1, anim: 0, hop: 0, hurt: 0 };
+    this.crab = { x: this.W / 2, vx: 0, facing: 1, anim: 0, hop: 0, hurt: 0, happy: 0 };
     this.modeIndex = 0; this.target = null; this.held = null; this.targetCount = 0;
-    this.spawnTimer = 0.6; this.sinceGood = 0;
+    this.spawnTimer = 0.2; this.sinceGood = 0; this.spawned = 0;
     this.starTimer = 18 + this.r() * 8;
     this.gull = { state: 'away', timer: 9, x: -60, y: 50, vx: 0, vy: 0, dir: 1, prey: null, flap: 0 };
-    this.shake = 0; this.flash = 0;
+    this.flash = 0;
     this.newTarget(true);
   };
 
@@ -86,8 +111,8 @@
     this.held = null;
     this.targetCount = 0;
     // Shells from the old target wash away so nothing on screen follows an old rule.
-    for (const s of this.shells) if (s.state === 'fall') { s.state = 'wash'; s.t = 0; }
-    this.spawnTimer = Math.min(this.spawnTimer, 0.5);
+    for (const s of this.shells) if (s.state === 'fall') { s.state = 'wash'; s.t = 0; this.addWave(s.x, s.y + 20); }
+    this.spawnTimer = Math.min(this.spawnTimer, 0.4);
     if (!first) Snd.sfx.target();
     this.emitHud(true);
   };
@@ -103,6 +128,10 @@
   };
   Game.prototype.multiplier = function () { return Math.min(5, 1 + Math.floor(this.combo / 3)); };
 
+  /* The first seconds of a round: shells come more often and more of them match,
+     but they fall no faster, so the start is lively without being harder. */
+  Game.prototype.warmingUp = function () { return this.caught < WARMUP_CATCHES && this.time < WARMUP_SECONDS; };
+
   /* Speed ramps gently with progress. Practice is slower and ramps half as fast. */
   Game.prototype.speed = function () {
     const ramp = Math.min(0.9, this.caught * (this.practice ? 0.018 : 0.04));
@@ -112,7 +141,8 @@
   /* ---------- Sizing ---------- */
   Game.prototype.resize = function () {
     const box = this.canvas.parentElement.getBoundingClientRect();
-    const availW = Math.max(200, box.width);
+    // The stage shrinks to fit the canvas, so the width to fill comes from the screen around it.
+    const availW = Math.max(200, this.opts.maxWidth ? this.opts.maxWidth() : box.width);
     const availH = Math.max(200, this.opts.maxHeight ? this.opts.maxHeight() : box.height);
     const W = Math.round(Math.max(MIN_W, Math.min(MAX_W, availW / availH * LOGICAL_H)));
     const scale = Math.min(availW / W, availH / LOGICAL_H);
@@ -126,8 +156,11 @@
     this.W = W;
     this.k = this.canvas.width / W;           // device pixels per logical unit
     this.cssScale = scale;
-    // Fraction digits: at least about 16 CSS px tall.
-    this.fs = scale * 2 * 7 >= 16 ? 2 : 3;
+    // Tags: every digit is at least 20 CSS px tall (grade 4 reading distance), whole device pixels only.
+    const glyphCss = Math.max(20, 13 * scale);
+    this.tagPx = Math.max(2, Math.ceil(glyphCss * dpr / 7));
+    this.tagGlyphCss = this.tagPx * 7 / dpr;
+    this.fs = scale * 2 * 7 >= 16 ? 2 : 3; // size of the small pixel labels
     this.plateCache.clear();
     if (oldW && oldW !== W) {
       const dx = (W - oldW) / 2;
@@ -147,7 +180,7 @@
   };
   Game.prototype.pause = function () {
     if (!this.running || this.paused || this.over) return false;
-    this.paused = true; this.keys.left = this.keys.right = false; this.pointerX = null;
+    this.paused = true; this.keys.left = this.keys.right = false; this.walkTo = null;
     this.draw();
     return true;
   };
@@ -180,9 +213,11 @@
     this.spawnTimer -= dt;
     const falling = this.shells.filter(s => s.state === 'fall').length;
     if (this.spawnTimer <= 0 && falling < 6) {
-      this.spawnShell();
-      const base = this.practice ? 2.3 : 1.65;
-      this.spawnTimer = base / Math.min(1.6, (sp / (this.practice ? 0.6 : 1)) * 0.75 + 0.25) * (0.85 + this.r() * 0.3);
+      if (!this.spawnShell()) this.spawnTimer = 0.15; // no room for its tag yet
+      else {
+        const base = this.warmingUp() ? (this.practice ? 1.25 : 0.9) : (this.practice ? 2.1 : 1.45);
+        this.spawnTimer = base / Math.min(1.6, (sp / (this.practice ? 0.6 : 1)) * 0.75 + 0.25) * (0.85 + this.r() * 0.3);
+      }
     }
 
     // Shells
@@ -198,12 +233,14 @@
           this.shells.splice(i, 1);
           continue;
         }
-        if (s.y >= LAND_Y) { s.y = LAND_Y; s.state = 'land'; s.t = 0; this.onShellLanded(s); }
-      } else if (s.state === 'land') {
-        if (s.t > 0.7) this.shells.splice(i, 1);
+        if (s.y >= LAND_Y) { s.y = LAND_Y; s.state = 'sink'; s.t = 0; this.onShellLanded(s); }
+      } else if (s.state === 'sink') {
+        // Missed: the tag goes at once, then the shell sinks into the sand under a small wave.
+        if (!this.reduced) s.y = LAND_Y + Math.min(1, s.t / SINK_TIME) * 12;
+        if (s.t >= SINK_TIME) this.shells.splice(i, 1);
       } else if (s.state === 'wash') {
-        if (!this.reduced) s.y -= 30 * dt;
-        if (s.t > 0.45) this.shells.splice(i, 1);
+        if (!this.reduced) { s.x += 70 * dt; s.y += 10 * dt; }
+        if (s.t >= SINK_TIME) this.shells.splice(i, 1);
       }
       // 'stolen' shells are moved by the gull
     }
@@ -237,31 +274,41 @@
       e.t += dt;
       if (e.t >= e.life) this.effects.splice(i, 1);
     }
-    this.shake = Math.max(0, this.shake - dt);
     this.flash = Math.max(0, this.flash - dt);
     this.crab.hop = Math.max(0, this.crab.hop - dt);
     this.crab.hurt = Math.max(0, this.crab.hurt - dt);
+    this.crab.happy = Math.max(0, this.crab.happy - dt);
   };
 
+  /* Movement. A tap of an arrow key takes one clear step. Holding a key walks smoothly.
+     A tap or click on the play area walks the crab to that spot; dragging steers it. */
   Game.prototype.updateCrab = function (dt) {
     const c = this.crab;
-    const maxV = 300;
+    const now = performance.now();
+    const held = dir => this.keys[dir] && now - this.keyDownAt[dir] >= HOLD_DELAY * 1000;
     let want = 0;
-    if (this.keys.left) want -= 1;
-    if (this.keys.right) want += 1;
+    if (held('left')) want -= 1;
+    if (held('right')) want += 1;
     if (want) {
+      this.walkTo = null;
       c.vx += want * 2400 * dt;
-      c.vx = Math.max(-maxV, Math.min(maxV, c.vx));
-    } else if (this.pointerX != null) {
-      const d = this.pointerX - c.x;
-      const v = Math.max(-420, Math.min(420, d * 12));
-      c.vx = Math.abs(d) < 2 ? 0 : v;
+      c.vx = Math.max(-300, Math.min(300, c.vx));
+    } else if (this.walkTo != null) {
+      // Speed up, cruise, then brake to a crisp stop exactly on the spot.
+      const d = this.walkTo - c.x;
+      const vt = Math.sign(d) * Math.min(this.walkMax, Math.sqrt(2 * 2600 * Math.abs(d)));
+      if (Math.abs(vt) < Math.abs(c.vx) && Math.sign(vt) === Math.sign(c.vx)) c.vx = vt; // braking
+      else { const lim = 3200 * dt; c.vx += Math.max(-lim, Math.min(lim, vt - c.vx)); }
+      if (Math.abs(d) <= Math.max(1, Math.abs(c.vx) * dt)) { c.x = this.walkTo; c.vx = 0; this.walkTo = null; }
     } else {
       const slow = 3600 * dt; // quick, predictable stop
       c.vx = Math.abs(c.vx) <= slow ? 0 : c.vx - Math.sign(c.vx) * slow;
     }
     c.x += c.vx * dt;
-    c.x = Math.max(50, Math.min(this.W - 50, c.x));
+    if (c.x <= 50 || c.x >= this.W - 50) {
+      c.x = Math.max(50, Math.min(this.W - 50, c.x));
+      if (this.walkTo != null && (this.walkTo <= 50 || this.walkTo >= this.W - 50)) { this.walkTo = null; c.vx = 0; }
+    }
     if (c.vx > 10) c.facing = 1; else if (c.vx < -10) c.facing = -1;
     if (Math.abs(c.vx) > 10) c.anim += dt * Math.min(1.5, Math.abs(c.vx) / 200); else c.anim = 0;
   };
@@ -271,21 +318,34 @@
     const state = { held: this.held };
     let f = mode.spawn(this.r, this.target, state);
     const anyGood = this.shells.some(s => s.state === 'fall' && mode.judge(s.f, this.target, state).ok);
-    if (!anyGood && this.sinceGood >= 2) {
+    const warm = this.warmingUp();
+    if ((warm && (this.sinceGood >= 1 || this.spawned < 2)) || (!anyGood && this.sinceGood >= 2)) {
       for (let i = 0; i < 12 && !mode.judge(f, this.target, state).ok; i++) f = mode.spawn(this.r, this.target, state);
     }
     const good = mode.judge(f, this.target, state).ok;
+    const prevSince = this.sinceGood;
     this.sinceGood = good ? 0 : this.sinceGood + 1;
-    // Pick a lane away from shells that are still high up, so labels don't overlap.
-    let x = 0;
-    for (let tries = 0; tries < 12; tries++) {
+    // Pick a spot whose tag can't touch another tag. All shells sink at the same speed,
+    // so tags that start apart stay apart.
+    const tw = this.tagSize().w + 6, th = this.tagSize().h + 6;
+    let x = 0, best = -1, bestX = this.W / 2;
+    for (let tries = 0; tries < 16; tries++) {
       x = 48 + this.r() * (this.W - 96);
-      if (!this.shells.some(s => s.state === 'fall' && s.y < WATER_Y + 110 && Math.abs(s.x - x) < 70)) break;
+      // The first shells land within an easy walk of the crab.
+      if (this.spawned < 2) x = Math.max(60, Math.min(this.W - 60, this.crab.x + (this.r() - 0.5) * 160));
+      let gap = Infinity;
+      for (const s of this.shells) if (s.state === 'fall' && s.y - (WATER_Y - 10) < th) gap = Math.min(gap, Math.abs(s.x - x));
+      if (gap >= tw) { best = gap; bestX = x; break; }
+      if (gap > best) { best = gap; bestX = x; }
     }
+    x = bestX;
+    if (best < tw && this.shells.some(s => s.state === 'fall' && s.y - (WATER_Y - 10) < th)) { this.sinceGood = prevSince; return false; } // no room yet
+    this.spawned++;
     this.shells.push({
-      f, x, y: WATER_Y - 10, vy: 32 + this.r() * 10, t: 0, phase: this.r() * 6.28, sway: 0,
+      f, x, y: WATER_Y - 10, vy: 36, t: 0, phase: this.r() * 6.28, sway: 0,
       sprite: SHELLS[Math.floor(this.r() * SHELLS.length)], state: 'fall'
     });
+    return true;
   };
 
   Game.prototype.catchShell = function (s) {
@@ -298,11 +358,16 @@
       this.score += pts;
       this.caught++;
       this.targetCount++;
-      this.crab.hop = 0.25;
+      this.crab.hop = 0.3; this.crab.happy = 0.6;
       Snd.sfx.catch(this.combo);
-      this.addSparkle(s.x, s.y);
-      this.addText('+' + pts, s.x, s.y - 30, 'ink');
-      if (this.multiplier() > 1 && this.combo % 3 === 0) this.addText('COMBO x' + this.multiplier(), this.crab.x, FEET_Y - 100, 'teal');
+      this.addSparkle(this.basketX(), FEET_Y - 34);
+      this.addSparkle(s.x, s.y - 6);
+      this.addText('+' + pts, this.crab.x, FEET_Y - 96, 'ink'); // above the crab, clear of other tags
+      const mult = this.multiplier();
+      if (this.combo % 3 === 0 && mult > 1) {
+        if (mult === 3 || mult === 5) this.addBurst(mult);
+        else this.addText('COMBO x' + mult, this.crab.x, FEET_Y - 120, 'teal');
+      }
       let changeTarget = false;
       if (modeId === 'add') {
         if (!this.held) { this.held = s.f; }
@@ -323,10 +388,10 @@
       this.misses.push(miss);
       this.combo = 0;
       this.lives--;
-      this.crab.hurt = 0.4;
+      this.crab.hurt = 0.45; // the basket shakes (not under reduced motion)
       Snd.sfx.wrong();
       this.addText('NOT QUITE', this.crab.x, FEET_Y - 96, 'error');
-      if (!this.reduced) { this.shake = 0.25; this.flash = 0.12; }
+      if (!this.reduced) this.flash = 0.1;
       if (this.cb.miss) this.cb.miss(miss, TF.shortWhy(miss));
       this.emitHud();
       if (this.lives <= 0) this.finish(false);
@@ -336,6 +401,7 @@
   Game.prototype.onShellLanded = function (s) {
     // Letting a good shell go only resets the combo. It never costs a life.
     if (this.mode().judge(s.f, this.target, { held: this.held }).ok && this.combo > 0) { this.combo = 0; this.emitHud(); }
+    this.addWave(s.x, LAND_Y + 10);
     Snd.sfx.splash();
   };
 
@@ -403,18 +469,23 @@
   /* ---------- Effects ---------- */
   Game.prototype.addSparkle = function (x, y) { this.effects.push({ type: 'sparkle', x, y, t: 0, life: this.reduced ? 0.35 : 0.36 }); };
   Game.prototype.addText = function (text, x, y, color) { this.effects.push({ type: 'text', text, x, y, color, t: 0, life: 0.9 }); };
+  Game.prototype.addWave = function (x, y) { this.effects.push({ type: 'wave', x, y, t: 0, life: SINK_TIME }); };
+  /* Combo burst at x3 and x5: a ring of sparkles and a banner. Reduced motion keeps only the banner. */
+  Game.prototype.addBurst = function (mult) {
+    Snd.sfx.combo(mult);
+    const cx = this.crab.x, cy = FEET_Y - 40;
+    if (!this.reduced) for (let i = 0; i < 8; i++) this.effects.push({ type: 'ray', x: cx, y: cy, a: i / 8 * Math.PI * 2, t: 0, life: 0.6 });
+    this.effects.push({ type: 'banner', text: 'COMBO x' + mult, t: 0, life: 1.3 });
+    if (this.cb.announce) this.cb.announce('Combo times ' + mult + '.');
+  };
+  Game.prototype.basketX = function () { return this.crab.x + this.crab.facing * 30; };
 
   /* ---------- Drawing ---------- */
   Game.prototype.draw = function () {
     const ctx = this.ctx, k = this.k, W = this.W;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.imageSmoothingEnabled = false;
-    let sx = 0, sy = 0;
-    if (this.shake > 0 && !this.reduced) {
-      sx = Math.round((Math.random() - 0.5) * 8 * k); sy = Math.round((Math.random() - 0.5) * 6 * k);
-      ctx.fillStyle = this.colors.ink; ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    }
-    ctx.setTransform(1, 0, 0, 1, sx, sy);
+    const sx = 0, sy = 0;
 
     // Background: the 320x180 art at 2x, centered and cropped on narrow screens.
     const bg = this.assets.background;
@@ -447,9 +518,10 @@
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   };
 
-  Game.prototype.drawSprite = function (name, cx, cy, flip, rot, alpha) {
+  Game.prototype.drawSprite = function (name, cx, cy, flip, rot, alpha, scale) {
     const img = this.assets[name], k = this.k, ctx = this.ctx;
-    const w = img.width * SPR * k, h = img.height * SPR * k;
+    const sc = scale || 1;
+    const w = img.width * SPR * k * sc, h = img.height * SPR * k * sc;
     const x = Math.round(cx * k), y = Math.round(cy * k);
     if (alpha != null && alpha < 1) ctx.globalAlpha = Math.max(0, alpha);
     if (flip === -1 || rot) {
@@ -469,13 +541,44 @@
     const c = this.crab;
     const frames = ['crab-walk-1', 'crab-walk-2', 'crab-walk-3', 'crab-walk-2'];
     const frame = c.anim > 0 ? frames[Math.floor(c.anim * 10) % 4] : 'crab-walk-1';
-    // The sheet's jump frame shows the crab out of its shell, so the hop uses a walk frame.
-    let hop = 0;
-    if (c.hop > 0) hop = Math.sin((1 - c.hop / 0.25) * Math.PI) * 10;
-    let jiggle = 0;
-    if (c.hurt > 0 && !this.reduced) jiggle = Math.sin(c.hurt * 60) * 2;
-    const h = this.assets[frame].height * SPR;
-    this.drawSprite(frame, c.x + jiggle, FEET_Y - h / 2 - hop, c.facing);
+    // The sheet's jump frame shows the crab out of its shell, so the happy hop uses a walk frame.
+    let hop = 0, squash = 1;
+    if (c.hop > 0 && !this.reduced) {
+      const p = 1 - c.hop / 0.3;
+      hop = Math.sin(Math.min(1, p / 0.8) * Math.PI) * 14;
+      if (p > 0.8) squash = 0.9; // a little squash as it lands
+    }
+    const img = this.assets[frame];
+    const h = img.height * SPR;
+    const y = FEET_Y - h * squash / 2 - hop;
+    // Wrong catch: only the basket shakes.
+    const [bx, by] = this.basketOffset();
+    this.drawSpriteImg(this.assets[frame + '-body'], c.x, y, c.facing, squash);
+    this.drawSpriteImg(this.assets[frame + '-basket'], c.x + bx * c.facing, y + by, c.facing, squash);
+    // Happy: little sparkles by the eyes.
+    if (c.happy > 0) {
+      const a = Math.min(1, c.happy / 0.2);
+      const ex = c.x + c.facing * 6;
+      this.drawSprite('sparkle-1', ex - 14, y - h / 2 - 6 - (this.reduced ? 0 : (0.6 - c.happy) * 10), 1, 0, a, 0.5);
+      this.drawSprite('sparkle-1', ex + 16, y - h / 2 - 2 - (this.reduced ? 0 : (0.6 - c.happy) * 14), 1, 0, a, 0.4);
+    }
+  };
+  /** Wrong catch: the basket shakes a few sprite pixels side to side. Never under reduced motion. */
+  Game.prototype.basketOffset = function () {
+    const c = this.crab;
+    if (c.hurt <= 0 || this.reduced) return [0, 0];
+    const side = Math.sin(c.hurt * 70) >= 0 ? 1 : -1;
+    return [side * 2 * SPR * Math.min(1, c.hurt / 0.2), c.hurt > 0.3 ? SPR : 0];
+  };
+  Game.prototype.drawSpriteImg = function (img, cx, cy, flip, squash) {
+    const k = this.k, ctx = this.ctx;
+    const w = Math.round(img.width * SPR * k), h = Math.round(img.height * SPR * k * (squash || 1));
+    const x = Math.round(cx * k), y = Math.round(cy * k);
+    if (flip === -1) {
+      ctx.save(); ctx.translate(x, y); ctx.scale(-1, 1);
+      ctx.drawImage(img, Math.round(-w / 2), Math.round(-h / 2), w, h);
+      ctx.restore();
+    } else ctx.drawImage(img, Math.round(x - w / 2), Math.round(y - h / 2), w, h);
   };
 
   Game.prototype.drawGull = function () {
@@ -485,39 +588,48 @@
     if (g.prey) this.drawShell(g.prey, true);
   };
 
+  /** How visible a shell and its tag are. A missed shell loses its tag first, so it never looks catchable. */
+  Game.prototype.shellAlpha = function (s) {
+    if (s.state === 'sink' || s.state === 'wash') return { alpha: Math.max(0, 1 - s.t / SINK_TIME), tag: Math.max(0, 1 - s.t / TAG_FADE) };
+    if (s.state === 'fall' && s.t < 0.25) return { alpha: s.t / 0.25, tag: s.t / 0.25 };
+    return { alpha: 1, tag: 1 };
+  };
   Game.prototype.drawShell = function (s, carried) {
-    let alpha = 1;
-    if (s.state === 'land') alpha = 1 - Math.max(0, (s.t - 0.25) / 0.45);
-    if (s.state === 'wash') alpha = 1 - s.t / 0.45;
     if (s.state === 'stolen' && !carried) return;
-    if (s.t < 0.25 && s.state === 'fall') alpha = s.t / 0.25;
+    const v = this.shellAlpha(s), alpha = v.alpha, tagAlpha = v.tag;
     const x = s.x + (s.sway || 0);
     this.drawSprite(s.sprite, x, s.y, 1, 0, alpha);
-    this.drawPlate(s.f, x, s.y + 4, alpha);
+    if (tagAlpha > 0) {
+      const off = TAG_OFFSET[s.sprite] || [0, 4];
+      this.drawPlate(s.f, x + off[0], s.y + off[1], tagAlpha);
+    }
   };
 
-  /* A paper plate with the fraction stacked in the pixel font. Cached per fraction. */
+  /* The tag: always upright, always the same size, whatever the fraction or the shell.
+     A square paper card with the fraction stacked in the pixel font, room for 2 digits. */
   Game.prototype.plate = function (f) {
     const key = f.n + '/' + f.d;
     let c = this.plateCache.get(key);
     if (c) return c;
-    const px = Math.max(1, Math.round(this.fs * this.k));
+    const px = this.tagPx;
     const top = String(f.n), bot = String(f.d);
-    const tw = Math.max(Font.width(top, 1), Font.width(bot, 1));
-    const pad = 2, border = 1;
-    const wUnits = tw + pad * 2 + border * 2, hUnits = 7 * 2 + 1 + 1 + 1 + pad * 2 + border * 2;
+    const inner = Font.width('00', 1);                // 11 units: every tag fits 2 digits
+    const W = TAG_UNITS.w, H = TAG_UNITS.h;
     c = document.createElement('canvas');
-    c.width = wUnits * px; c.height = hUnits * px;
+    c.width = W * px; c.height = H * px;
     const g = c.getContext('2d');
+    // Ink outline with clipped corners, paper inside.
     g.fillStyle = this.colors.ink; g.fillRect(px, 0, c.width - 2 * px, c.height); g.fillRect(0, px, c.width, c.height - 2 * px);
-    g.fillStyle = this.colors.paper; g.fillRect(px * 1, px * 2, c.width - px * 2, c.height - px * 4); g.fillRect(px * 2, px, c.width - px * 4, c.height - px * 2);
-    const ox = border + pad, oy = border + pad;
-    Font.draw(g, top, (ox + (tw - Font.width(top, 1)) / 2) * px, oy * px, px, this.colors.ink);
-    g.fillStyle = this.colors.ink; g.fillRect(ox * px, (oy + 8) * px, tw * px, px);
-    Font.draw(g, bot, (ox + (tw - Font.width(bot, 1)) / 2) * px, (oy + 10) * px, px, this.colors.ink);
+    g.fillStyle = this.colors.paper; g.fillRect(px, 2 * px, c.width - 2 * px, c.height - 4 * px); g.fillRect(2 * px, px, c.width - 4 * px, c.height - 2 * px);
+    const ox = (W - inner) / 2, oy = (H - 17) / 2;
+    Font.draw(g, top, Math.round((ox + (inner - Font.width(top, 1)) / 2) * px), Math.round(oy * px), px, this.colors.ink);
+    g.fillStyle = this.colors.ink; g.fillRect(Math.round((ox - 1) * px), Math.round((oy + 8) * px), (inner + 2) * px, px);
+    Font.draw(g, bot, Math.round((ox + (inner - Font.width(bot, 1)) / 2) * px), Math.round((oy + 10) * px), px, this.colors.ink);
     this.plateCache.set(key, c);
     return c;
   };
+  /** Tag size in logical units. */
+  Game.prototype.tagSize = function () { return { w: TAG_UNITS.w * this.tagPx / this.k, h: TAG_UNITS.h * this.tagPx / this.k }; };
   Game.prototype.drawPlate = function (f, cx, cy, alpha) {
     const c = this.plate(f), ctx = this.ctx;
     if (alpha != null && alpha < 1) ctx.globalAlpha = Math.max(0, alpha);
@@ -540,6 +652,40 @@
 
   Game.prototype.drawEffect = function (e) {
     const p = e.t / e.life;
+    const ctx = this.ctx, k = this.k;
+    if (e.type === 'wave') {
+      // A small pixel wave washes over the spot: a band of water with a foam crest, then it fades.
+      const u = Math.max(1, Math.round(2 * k));
+      const drift = this.reduced ? 0 : (p - 0.5) * 40;
+      const fade = p < 0.2 ? p / 0.2 : 1 - (p - 0.2) / 0.8;
+      for (let i = -8; i <= 8; i++) {
+        const crest = Math.round(Math.cos(i / 8 * Math.PI / 2) * 4);
+        const wx = Math.round((e.x + drift + i * 5) * k), wy = Math.round((e.y - crest) * k);
+        ctx.globalAlpha = 0.55 * fade; ctx.fillStyle = this.colors.teal;
+        ctx.fillRect(wx, wy + u, Math.round(5 * k), u * 3);
+        ctx.globalAlpha = 0.95 * fade; ctx.fillStyle = this.colors.paper;
+        ctx.fillRect(wx, wy, Math.round(5 * k) - (i % 2 ? u : 0), u);
+      }
+      ctx.globalAlpha = 1;
+      return;
+    }
+    if (e.type === 'ray') {
+      const d = 44 + p * 50;
+      this.drawSprite(p < 0.5 ? 'sparkle-2' : 'sparkle-1', e.x + Math.cos(e.a) * d, e.y + Math.sin(e.a) * d * 0.6, 1, 0, 1 - p * p, 0.5);
+      return;
+    }
+    if (e.type === 'banner') {
+      const px = Math.max(2, Math.round(this.fs * k * 1.6));
+      const w = Font.width(e.text, px), h = 7 * px;
+      const x = Math.round((this.W * k - w) / 2), y = Math.round(WATER_Y * k + 10 * k);
+      ctx.globalAlpha = p > 0.75 ? 1 - (p - 0.75) / 0.25 : 1;
+      ctx.fillStyle = this.colors.ink; ctx.fillRect(x - 4 * px, y - 3 * px, w + 8 * px, h + 6 * px);
+      ctx.fillStyle = this.colors.gold; ctx.fillRect(x - 4 * px, y - 3 * px, w + 8 * px, px);
+      ctx.fillStyle = this.colors.paper; ctx.fillRect(x - 3 * px, y - 2 * px + px, w + 6 * px, h + 4 * px - px);
+      Font.draw(ctx, e.text, x, y, px, this.colors.teal);
+      ctx.globalAlpha = 1;
+      return;
+    }
     if (e.type === 'sparkle') {
       const frame = this.reduced ? 'sparkle-1' : ['sparkle-1', 'sparkle-2', 'sparkle-3'][Math.min(2, Math.floor(p * 3))];
       this.drawSprite(frame, e.x, e.y, 1, 0, this.reduced ? 1 - p : 1);
@@ -561,12 +707,33 @@
   };
 
   /* ---------- Input (called by ui.js) ---------- */
-  Game.prototype.setKey = function (dir, down) { this.keys[dir] = down; };
-  Game.prototype.pointerTo = function (clientX) {
-    if (clientX == null) { this.pointerX = null; return; }
-    const r = this.canvas.getBoundingClientRect();
-    this.pointerX = (clientX - r.left) / r.width * this.W;
+  /** Key pressed (not an auto-repeat): take one step now. If it stays down, updateCrab walks smoothly. */
+  Game.prototype.keyDown = function (dir) {
+    if (this.keys[dir]) return;
+    const c = this.crab, sgn = dir === 'left' ? -1 : 1;
+    this.keys[dir] = true;
+    this.keyDownAt[dir] = performance.now(); // tap or hold is judged by how long the key was really down
+    // Taps in a row add up: step on from where the last step was heading.
+    const from = this.walkTo != null && Math.sign(this.walkTo - c.x) === sgn ? this.walkTo : c.x;
+    this.walkTo = Math.max(50, Math.min(this.W - 50, from + sgn * STEP));
+    this.walkMax = 330;
   };
+  Game.prototype.keyUp = function (dir) {
+    if (!this.keys[dir]) return;
+    this.keys[dir] = false;
+    // After a hold, stop where you are. After a tap, finish the step.
+    if (performance.now() - this.keyDownAt[dir] >= HOLD_DELAY * 1000) this.walkTo = null;
+  };
+  Game.prototype.setKey = function (dir, down) { if (down) this.keyDown(dir); else this.keyUp(dir); };
+  /** Tap, click or drag on the play area: walk to that spot. The crab keeps going after the finger lifts. */
+  Game.prototype.pointerTo = function (clientX) {
+    if (clientX == null) return;
+    const r = this.canvas.getBoundingClientRect();
+    this.walkTo = Math.max(50, Math.min(this.W - 50, (clientX - r.left) / r.width * this.W));
+    this.walkMax = 420;
+  };
+  /** For tests and bots: walk toward a logical x. */
+  Game.prototype.steer = function (x) { this.walkTo = x == null ? null : Math.max(50, Math.min(this.W - 50, x)); this.walkMax = 420; };
 
   root.TPGame = { Game, loadAssets, LOGICAL_H };
 })(typeof self !== 'undefined' ? self : this);
